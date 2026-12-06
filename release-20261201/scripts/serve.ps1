@@ -130,7 +130,7 @@ while ($listener.IsListening) {
         $payload = $bodyText | ConvertFrom-Json
         if ([string]$payload.token -ne $archiveToken) { throw '令牌无效' }
         if ([string]$payload.month -notmatch '^\d{4}-\d{2}$') { throw '月份格式非法' }
-        $baseDir = if ([string]::IsNullOrWhiteSpace([string]$payload.dir)) { Join-Path $root '排班归档' } else { [string]$payload.dir }
+        $baseDir = if ([string]::IsNullOrWhiteSpace([string]$payload.dir)) { Join-Path (Split-Path $root -Parent) '排班归档' } else { [string]$payload.dir }
         # 归档目录取规范化绝对路径；拒绝含 .. 的相对写法
         $baseDir = [IO.Path]::GetFullPath($baseDir)
         $safeName = [IO.Path]::GetFileName([string]$payload.name)

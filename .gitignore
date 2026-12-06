@@ -1,7 +1,11 @@
 node_modules
-dist
-dist-ssr
+/dist
+/dist-ssr
 *.local
 .DS_Store
 .vscode/*
 !.vscode/extensions.json
+
+# 发布目录里只跟踪构建产物，不提交运行时文件
+/release-20261201/dist/archive-token.txt
+*.bak
