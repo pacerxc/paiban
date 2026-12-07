@@ -1,24 +1,95 @@
-﻿# 排班台 · 本地服务器
+﻿# 排班台 · 本地服务器（Win7 / PowerShell 2.0 兼容版）
 #
-# 零依赖：只用 Windows 自带的 PowerShell HttpListener 把 dist/ 跑起来。
+# 零依赖：只用 Windows 自带的 PowerShell + .NET 把 dist/ 跑起来。
 # 不需要装 Node.js、不需要联网、不需要管理员权限。
+# 兼容 PS2.0（Win7 自带）：JSON 不做解析，数据原文透传（字符串操作），
+# 避开 ConvertFrom/To-Json（PS3.0+ 才有）与 JavaScriptSerializer 的循环引用坑。
 #
 # 用法：双击项目根目录的「启动排班台.cmd」
 
 $ErrorActionPreference = 'Stop'
 
-$root  = Split-Path -Parent $PSScriptRoot          # 项目根目录
+# 控制台输出保护层：Win7 老式控制台在 65001 代码页下写中文会抛 0x1F 硬错误把进程搞崩。
+# 用 Say 包一层，写失败就吞掉，绝不让"显示不了字"拖垮整个服务器。
+function Say {
+  param(
+    [Parameter(Position=0)][string]$Text = '',
+    [ConsoleColor]$ForegroundColor
+  )
+  try {
+    if ($ForegroundColor) { Write-Host $Text -ForegroundColor $ForegroundColor }
+    else { Write-Host $Text }
+  } catch {
+    # 控制台输出失败时静默：服务器继续跑，浏览器照常能打开页面
+  }
+}
+
+# ---- 从 JSON 文本里提取字段（不解析，纯正则，PS2.0 原生支持）----
+function Get-JsonStr([string]$json, [string]$key) {
+  $m = [regex]::Match($json, '"' + [regex]::Escape($key) + '"\s*:\s*"([^"]*)"')
+  if ($m.Success) { return $m.Groups[1].Value }
+  return $null
+}
+function Get-JsonNum([string]$json, [string]$key) {
+  $m = [regex]::Match($json, '"' + [regex]::Escape($key) + '"\s*:\s*(-?\d+)')
+  if ($m.Success) { return [long]$m.Groups[1].Value }
+  return $null
+}
+# 把一段文本转成 JSON 字符串字面量（用于错误消息里的特殊字符转义）
+function Json-Escape([string]$s) {
+  if ($null -eq $s) { return '' }
+  return $s.Replace('\', '\\').Replace('"', '\"').Replace("`r", '\r').Replace("`n", '\n')
+}
+
+# ---- 定位 Chrome（Win7 上默认浏览器可能是 IE9，必须指定 Chrome 打开）----
+function Find-Chrome {
+  foreach ($key in @(
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe',
+    'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe'
+  )) {
+    try {
+      $v = (Get-ItemProperty $key -ErrorAction Stop).'(default)'
+      if ($v -and (Test-Path -LiteralPath $v)) { return $v }
+    } catch {}
+  }
+  foreach ($c in @(
+    "${env:ProgramFiles}\Google\Chrome\Application\chrome.exe",
+    "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+    "${env:LOCALAPPDATA}\Google\Chrome\Application\chrome.exe"
+  )) {
+    if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+  }
+  return $null
+}
+
+# PS2.0 兼容：$PSScriptRoot 在 PS2.0 的 .ps1 里是 null（仅 .psm1 有效，PS3.0 才全脚本支持），
+# 改用 $MyInvocation.MyCommand.Path 取脚本自身路径，PS2.0 起就支持。
+$scriptPath = $MyInvocation.MyCommand.Path
+if (-not $scriptPath) { $scriptPath = $PSCommandPath }
+$scriptDir = Split-Path -Parent $scriptPath
+$root  = Split-Path -Parent $scriptDir             # 项目根目录（scripts 的上一级）
 $dist  = Join-Path $root 'dist'
 $index = Join-Path $dist 'index.html'
 
+# 顶层错误日志：万一这台机器上还有别的 PS2.0/.NET 兼容问题，自动写日志到程序目录，方便排查
+trap {
+  $errLog = Join-Path $scriptDir '启动错误日志.txt'
+  try {
+    $msg = "[" + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + "] " + $_.Exception.ToString()
+    [IO.File]::AppendAllText($errLog, $msg + "`r`n`r`n", (New-Object Text.UTF8Encoding($true)))
+    Say ''
+    Say '  出错了，详情已写入日志：' -ForegroundColor Red
+    Say "  $errLog" -ForegroundColor Yellow
+    Say ''
+  } catch {}
+  break
+}
+
 if (-not (Test-Path $index)) {
-  Write-Host ''
-  Write-Host '  找不到 dist\index.html' -ForegroundColor Red
-  Write-Host '  这个文件夹里还没有构建产物。' -ForegroundColor Yellow
-  Write-Host '  如果你拷的是完整源码，请在这个文件夹打开命令行执行：' -ForegroundColor Yellow
-  Write-Host '      npm install' -ForegroundColor Cyan
-  Write-Host '      npm run build' -ForegroundColor Cyan
-  Write-Host ''
+  Say ''
+  Say '  找不到 dist\index.html' -ForegroundColor Red
+  Say '  这个文件夹里还没有构建产物。' -ForegroundColor Yellow
+  Say ''
   Read-Host '  按回车键关闭'
   exit 1
 }
@@ -41,9 +112,9 @@ foreach ($p in 4173..4199) {
 }
 
 if (-not $listener) {
-  Write-Host ''
-  Write-Host '  4173~4199 端口都被占用了，请先关掉别的排班台窗口再试。' -ForegroundColor Red
-  Write-Host ''
+  Say ''
+  Say '  4173~4199 端口都被占用了，请先关掉别的排班台窗口再试。' -ForegroundColor Red
+  Say ''
   Read-Host '  按回车键关闭'
   exit 1
 }
@@ -70,9 +141,7 @@ $types = @{
 
 $url = "http://localhost:$port/"
 
-# ---- 归档接口令牌：每次启动随机生成，写进 dist ----
-# 恶意网站能跨站发「简单请求」但读不到回包（无 CORS 头），
-# 所以令牌放在同源才能读到的文件里；/api/save 校验令牌，挡掉跨站 blind write。
+# ---- 接口令牌：每次启动随机生成，写进 dist ----
 $archiveToken = [guid]::NewGuid().ToString('N')
 [IO.File]::WriteAllText((Join-Path $dist 'archive-token.txt'), $archiveToken)
 
@@ -82,6 +151,9 @@ function Send-Response($ctx, [byte[]]$bytes, [string]$type, [int]$status) {
   $ctx.Response.ContentLength64 = $bytes.Length
   $ctx.Response.Headers['Cache-Control'] = 'no-store'
   if ($bytes.Length -gt 0) { $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length) }
+}
+function Send-Json($ctx, [string]$jsonText, [int]$status) {
+  Send-Response $ctx ([Text.Encoding]::UTF8.GetBytes($jsonText)) 'application/json; charset=utf-8' $status
 }
 
 # ---- 首次运行：自动在桌面建快捷方式 ----
@@ -94,27 +166,34 @@ try {
     $lnk.WorkingDirectory = $root
     $lnk.Description = '排班台 · 本地版（双击启动）'
     $lnk.Save()
-    Write-Host '  已在桌面创建快捷方式「排班台」' -ForegroundColor DarkGreen
+    Say '  已在桌面创建快捷方式「排班台」' -ForegroundColor DarkGreen
   }
 } catch {
   # 建快捷方式失败不影响使用，静默跳过
 }
 
-Write-Host ''
-Write-Host '  ┌────────────────────────────────────────┐' -ForegroundColor DarkYellow
-Write-Host '  │  排班台已启动                          │' -ForegroundColor DarkYellow
-Write-Host '  └────────────────────────────────────────┘' -ForegroundColor DarkYellow
-Write-Host ''
-Write-Host "  地址：$url" -ForegroundColor Cyan
-Write-Host '  浏览器已经帮你打开了，直接用就行。' -ForegroundColor Gray
-Write-Host ''
-Write-Host '  · 数据存在程序目录同级的「排班台数据\排班数据.json」，换电脑把它一起拷走' -ForegroundColor DarkGray
-Write-Host '  · 这个黑窗口不要关，关了排班台就停了' -ForegroundColor DarkGray
-Write-Host '  · 要退出：在这个窗口按 Ctrl+C，或直接关掉窗口' -ForegroundColor DarkGray
-Write-Host ''
+Say ''
+Say '  排班台已启动（Win7 / PS2.0 兼容版）' -ForegroundColor DarkYellow
+Say ''
+Say "  地址：$url" -ForegroundColor Cyan
+$chrome = Find-Chrome
+if ($chrome) {
+  Say "  已用 Chrome 打开：$chrome" -ForegroundColor Gray
+} else {
+  Say '  未找到 Chrome，将用默认浏览器打开（若白屏请设 Chrome 为默认）' -ForegroundColor Yellow
+}
+Say ''
+Say '  · 数据存在程序目录同级的「排班台数据\排班数据.json」，换电脑把它一起拷走' -ForegroundColor DarkGray
+Say '  · 这个黑窗口不要关，关了排班台就停了' -ForegroundColor DarkGray
+Say '  · 要退出：在这个窗口按 Ctrl+C，或直接关掉窗口' -ForegroundColor DarkGray
+Say ''
 
 Start-Sleep -Milliseconds 400
-Start-Process $url
+if ($chrome) {
+  Start-Process $chrome $url
+} else {
+  Start-Process $url
+}
 
 # ---- 主循环 ----
 while ($listener.IsListening) {
@@ -127,25 +206,23 @@ while ($listener.IsListening) {
         $reader = New-Object IO.StreamReader($ctx.Request.InputStream, [Text.Encoding]::UTF8)
         $bodyText = $reader.ReadToEnd()
         $reader.Close()
-        $payload = $bodyText | ConvertFrom-Json
-        if ([string]$payload.token -ne $archiveToken) { throw '令牌无效' }
-        if ([string]$payload.month -notmatch '^\d{4}-\d{2}$') { throw '月份格式非法' }
-        $baseDir = if ([string]::IsNullOrWhiteSpace([string]$payload.dir)) { Join-Path (Split-Path $root -Parent) '排班归档' } else { [string]$payload.dir }
-        # 归档目录取规范化绝对路径；拒绝含 .. 的相对写法
-        $baseDir = [IO.Path]::GetFullPath($baseDir)
-        $safeName = [IO.Path]::GetFileName([string]$payload.name)
+        if ((Get-JsonStr $bodyText 'token') -ne $archiveToken) { throw '令牌无效' }
+        $month = Get-JsonStr $bodyText 'month'
+        if ($month -notmatch '^\d{4}-\d{2}$') { throw '月份格式非法' }
+        $name = Get-JsonStr $bodyText 'name'
+        $safeName = [IO.Path]::GetFileName($name)
         if ([string]::IsNullOrWhiteSpace($safeName)) { throw '文件名非法' }
-        $monthDir = Join-Path $baseDir ([string]$payload.month)
+        $dir = Get-JsonStr $bodyText 'dir'
+        $baseDir = if ([string]::IsNullOrWhiteSpace($dir)) { Join-Path (Split-Path $root -Parent) '排班归档' } else { $dir }
+        $baseDir = [IO.Path]::GetFullPath($baseDir)
+        $monthDir = Join-Path $baseDir $month
         [IO.Directory]::CreateDirectory($monthDir) | Out-Null
         $target = Join-Path $monthDir $safeName
-        [IO.File]::WriteAllBytes($target, [Convert]::FromBase64String([string]$payload.base64))
-        $json = [Text.Encoding]::UTF8.GetBytes((@{ ok = $true; path = $target } | ConvertTo-Json -Compress))
-        Send-Response $ctx $json 'application/json; charset=utf-8' 200
+        $base64 = Get-JsonStr $bodyText 'base64'
+        [IO.File]::WriteAllBytes($target, [Convert]::FromBase64String($base64))
+        Send-Json $ctx ('{"ok":true,"path":"' + (Json-Escape $target) + '"}') 200
       } catch {
-        try {
-          $json = [Text.Encoding]::UTF8.GetBytes((@{ ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress))
-          Send-Response $ctx $json 'application/json; charset=utf-8' 500
-        } catch {}
+        Send-Json $ctx ('{"ok":false,"error":"' + (Json-Escape $_.Exception.Message) + '"}') 500
       } finally {
         try { $ctx.Response.Close() } catch {}
       }
@@ -153,50 +230,48 @@ while ($listener.IsListening) {
     }
 
     # ---- 数据文件接口：排班数据存到程序目录同级的「排班台数据」文件夹 ----
-    # 这样反复启动、换端口都读同一份数据；更新程序只替换程序文件夹，不动这个数据文件夹。
+    # 数据原文透传：POST 去掉 token 加 ok:true 存盘，GET 原样返回。不解析 JSON，无损。
     if ($ctx.Request.Url.AbsolutePath -eq '/api/data') {
+      $dataDir  = Join-Path (Split-Path -Parent $root) '排班台数据'
+      $dataFile = Join-Path $dataDir '排班数据.json'
       try {
-        $dataDir  = Join-Path (Split-Path -Parent $root) '排班台数据'
-        $dataFile = Join-Path $dataDir '排班数据.json'
         if ($ctx.Request.HttpMethod -eq 'GET') {
           if (Test-Path -LiteralPath $dataFile) {
             $raw = [IO.File]::ReadAllText($dataFile, [Text.Encoding]::UTF8)
-            $obj = $raw | ConvertFrom-Json
-            if ($null -ne $obj.savedAt -and $null -ne $obj.data) {
-              $json = [Text.Encoding]::UTF8.GetBytes((@{ ok = $true; path = $dataFile; savedAt = [long]$obj.savedAt; data = $obj.data } | ConvertTo-Json -Depth 50 -Compress))
-            } else {
-              $json = [Text.Encoding]::UTF8.GetBytes((@{ ok = $true; path = $dataFile; savedAt = 0; data = $obj } | ConvertTo-Json -Depth 50 -Compress))
-            }
+            Send-Response $ctx ([Text.Encoding]::UTF8.GetBytes($raw)) 'application/json; charset=utf-8' 200
           } else {
-            $json = [Text.Encoding]::UTF8.GetBytes((@{ ok = $false; path = $dataFile } | ConvertTo-Json -Compress))
+            Send-Json $ctx '{"ok":false}' 200
           }
-          Send-Response $ctx $json 'application/json; charset=utf-8' 200
         } elseif ($ctx.Request.HttpMethod -eq 'POST') {
           $reader = New-Object IO.StreamReader($ctx.Request.InputStream, [Text.Encoding]::UTF8)
           $bodyText = $reader.ReadToEnd()
           $reader.Close()
-          $payload = $bodyText | ConvertFrom-Json
-          if ([string]$payload.token -ne $archiveToken) { throw '令牌无效' }
-          if ($null -eq $payload.data) { throw '数据为空' }
+          if ((Get-JsonStr $bodyText 'token') -ne $archiveToken) { throw '令牌无效' }
+          # 去掉 token 字段，在开头补 ok:true → 存盘文本就是合法的 {ok,savedAt,data}
+          $stored = [regex]::Replace($bodyText, '"token"\s*:\s*"[^"]*"\s*,\s*', '')
+          $stored = $stored -replace '^\s*\{\s*', '{"ok":true,'
+          # savedAt 缺失或无效时补当前时间戳
+          $savedAt = Get-JsonNum $stored 'savedAt'
+          if ($null -eq $savedAt -or $savedAt -le 0) {
+            # .NET 3.5 兼容：ToUnixTimeMilliseconds 是 .NET4.6 才有，Win7 默认 3.5，手动算
+            $epoch = New-Object DateTime 1970,1,1,0,0,0
+            $now = [long](([DateTime]::UtcNow - $epoch).TotalMilliseconds)
+            if ($stored -match '"savedAt"') {
+              $stored = [regex]::Replace($stored, '"savedAt"\s*:\s*-?\d+', "`"savedAt`":$now")
+            } else {
+              $stored = $stored -replace '^\s*\{\s*', "{`"savedAt`":$now,"
+            }
+          }
           [IO.Directory]::CreateDirectory($dataDir) | Out-Null
-          $savedAt = 0
-          if ($null -ne $payload.savedAt) { $savedAt = [long]$payload.savedAt }
-          if ($savedAt -le 0) { $savedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
-          $doc = @{ savedAt = $savedAt; data = $payload.data }
-          $text = $doc | ConvertTo-Json -Depth 50
           $tmp = $dataFile + '.tmp'
-          [IO.File]::WriteAllText($tmp, $text, (New-Object Text.UTF8Encoding($false)))
+          [IO.File]::WriteAllText($tmp, $stored, (New-Object Text.UTF8Encoding($false)))
           Move-Item -LiteralPath $tmp -Destination $dataFile -Force
-          $json = [Text.Encoding]::UTF8.GetBytes((@{ ok = $true; path = $dataFile } | ConvertTo-Json -Compress))
-          Send-Response $ctx $json 'application/json; charset=utf-8' 200
+          Send-Json $ctx ('{"ok":true,"path":"' + (Json-Escape $dataFile) + '"}') 200
         } else {
-          Send-Response $ctx ([Text.Encoding]::UTF8.GetBytes('{"ok":false}')) 'application/json; charset=utf-8' 405
+          Send-Json $ctx '{"ok":false}' 405
         }
       } catch {
-        try {
-          $json = [Text.Encoding]::UTF8.GetBytes((@{ ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress))
-          Send-Response $ctx $json 'application/json; charset=utf-8' 500
-        } catch {}
+        Send-Json $ctx ('{"ok":false,"error":"' + (Json-Escape $_.Exception.Message) + '"}') 500
       } finally {
         try { $ctx.Response.Close() } catch {}
       }
@@ -207,14 +282,13 @@ while ($listener.IsListening) {
     if ($rel -eq '') { $rel = 'index.html' }
     $rel = [uri]::UnescapeDataString($rel)
 
-    # 先规范化再比较：Join-Path 不消解 '..'，直接 StartsWith 会被穿越绕过
     $full = [IO.Path]::GetFullPath((Join-Path $dist ($rel -replace '/', '\')))
     $distFull = [IO.Path]::GetFullPath($dist)
     if (-not $full.StartsWith($distFull, [StringComparison]::OrdinalIgnoreCase)) {
       throw '非法路径'
     }
     if (-not (Test-Path -LiteralPath $full) -or (Get-Item -LiteralPath $full).PSIsContainer) {
-      $full = $index   # 找不到就回首页
+      $full = $index
     }
 
     $ext = [IO.Path]::GetExtension($full).ToLower()
@@ -223,8 +297,7 @@ while ($listener.IsListening) {
     Send-Response $ctx $bytes $type 200
   } catch {
     try {
-      $body = [Text.Encoding]::UTF8.GetBytes('404 Not Found')
-      Send-Response $ctx $body 'text/plain; charset=utf-8' 404
+      Send-Response $ctx ([Text.Encoding]::UTF8.GetBytes('404 Not Found')) 'text/plain; charset=utf-8' 404
     } catch {}
   } finally {
     try { $ctx.Response.Close() } catch {}
