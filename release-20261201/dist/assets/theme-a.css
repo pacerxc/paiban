@@ -62,51 +62,18 @@ body{
 
 .bar .brand{
   order:1;
-  position:relative;
   display:block;
-  min-height:42px;
-  padding:1px 0 0 56px;
   flex:0 0 auto;
+  padding:0;
   font-family:var(--font-serif);
   font-size:18px;
   font-weight:700;
-  line-height:1.2;
+  line-height:42px;
   letter-spacing:.06em;
   color:var(--ink);
   white-space:nowrap;
 }
 .bar .brand svg{display:none;}
-.bar .brand::before{
-  content:"排";
-  position:absolute;
-  left:0;
-  top:0;
-  width:42px;
-  height:42px;
-  box-sizing:border-box;
-  border:2px solid var(--ink);
-  background:var(--card);
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  font-family:var(--font-serif);
-  font-size:23px;
-  font-weight:700;
-  line-height:1;
-}
-.bar .brand::after{
-  content:"ROSTER · 综合班组";
-  position:absolute;
-  left:56px;
-  top:25px;
-  font-family:var(--font-mono);
-  font-size:8.5px;
-  font-weight:400;
-  line-height:1;
-  letter-spacing:.2em;
-  color:var(--ink-3);
-  white-space:nowrap;
-}
 
 .bar .spacer{order:3;flex:1;}
 
@@ -217,20 +184,8 @@ body{
   display:flex;
   align-items:flex-end;
   gap:12px;
-  padding:46px 80px 16px 0;
+  padding:24px 0 16px;
   border-bottom:0;
-}
-.console.single .center-hd::before{
-  content:"WEEKLY ROSTER · 2026";
-  position:absolute;
-  left:0;
-  top:22px;
-  font-family:var(--font-mono);
-  font-size:10px;
-  font-weight:400;
-  letter-spacing:.2em;
-  color:var(--ink-3);
-  text-transform:uppercase;
 }
 .console.single .center-hd h1,
 .console.single .center-hd h1.big{
@@ -242,30 +197,6 @@ body{
   letter-spacing:.02em;
   color:var(--ink);
   white-space:nowrap;
-}
-.console.single .center-hd::after{
-  content:"综合\A 班组";
-  position:absolute;
-  right:0;
-  bottom:18px;
-  width:58px;
-  height:58px;
-  box-sizing:border-box;
-  border:2px solid var(--accent);
-  color:var(--accent);
-  font-family:var(--font-serif);
-  font-size:12px;
-  font-weight:700;
-  line-height:1.25;
-  letter-spacing:.1em;
-  text-align:center;
-  white-space:pre;
-  transform:rotate(-5deg);
-  opacity:.88;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  padding:5px;
 }
 
 .console.single .center-hd .rt{
@@ -348,10 +279,7 @@ body{
   font-weight:700;
 }
 .console.single .leaderbar .rt{
-  margin-left:auto;
-  color:var(--ink-3);
-  font-size:12px;
-  white-space:nowrap;
+  display:none;
 }
 .console.single .leaderbar .row{
   display:inline-flex;
@@ -373,11 +301,11 @@ body{
   margin-right:0;
 }
 
-/* ---------- 周表网格：三线表 ---------- */
+/* ---------- 周表网格：全黑网格线（大狗先生 2026-12-18 调整） ---------- */
 .console.single table.grid{
   width:100%;
   min-width:1180px;
-  border-collapse:separate;
+  border-collapse:collapse;
   border-spacing:0;
   table-layout:fixed;
   background:transparent;
@@ -385,7 +313,7 @@ body{
 .console.single table.grid thead th{
   background:transparent !important;
   color:var(--ink);
-  border:0;
+  border:1px solid var(--ink);
   border-top:2px solid var(--ink);
   border-bottom:1px solid var(--ink);
   padding:10px 10px 12px;
@@ -477,26 +405,17 @@ body{
 .console.single table.grid tbody td{
   height:46px;
   padding:0;
-  border:0;
-  border-right:0;
-  border-bottom:1px solid var(--line-2);
+  border:1px solid var(--ink);
   background:transparent;
   vertical-align:middle;
-}
-.console.single table.grid tbody tr:last-child td{
-  border-bottom:0;
 }
 .console.single table.grid tbody td.posthd{
   width:150px;
   padding:9px 9px 9px 2px;
   background:transparent;
-  border:0;
-  border-bottom:1px solid var(--line-2);
+  border:1px solid var(--ink);
   vertical-align:middle;
   text-align:left;
-}
-.console.single table.grid tbody tr:last-child td.posthd{
-  border-bottom:0;
 }
 .console.single table.grid tbody tr:hover td,
 .console.single table.grid tbody tr:hover td.posthd{
@@ -539,7 +458,7 @@ body{
 .console.single table.grid tbody td.cell{
   height:46px;
   padding:6px 8px;
-  text-align:center;
+  text-align:left;
   vertical-align:middle;
   background:transparent;
   font-size:13px;
@@ -641,6 +560,8 @@ body{
   vertical-align:middle;
 }
 .console.single .rest-sum{
+  display:block;
+  text-align:center;
   font-family:var(--font-serif);
   font-size:12px;
   font-weight:400;
@@ -723,9 +644,6 @@ body{
 .console.single .vrow:last-child{border-bottom:0;}
 
 /* ---------- 日期「今天」 ---------- */
-.console.single table.grid thead th.today-col{
-  box-shadow:inset 0 3px 0 var(--accent);
-}
 .console.single table.grid thead th.today-col .md{
   color:var(--accent);
 }
@@ -738,10 +656,6 @@ body{
   letter-spacing:.1em;
   color:var(--accent);
 }
-.console.single table.grid tbody td.today-col{
-  box-shadow:inset 0 0 0 1px rgba(180,67,45,.28);
-}
-
 /* ---------- 通用按钮 / 表单 / 面板（月表、统计、设置） ---------- */
 .btn{
   display:inline-flex;
@@ -1068,5 +982,4 @@ table.month td.sum.low{
 /* 小屏幕时保持可用；A 底稿是桌面版，最小宽度由身体 min-width 兜底 */
 @media (max-width:1280px){
   body{padding-left:22px;padding-right:22px;}
-  .bar .brand::after{display:none;}
 }
