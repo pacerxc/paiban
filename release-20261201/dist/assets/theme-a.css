@@ -41,9 +41,9 @@ body{
 
 body{
   min-width:1240px;
-  max-width:1512px;
+  max-width:1800px;
   margin:0 auto;
-  padding:22px 36px 18px;
+  padding:12px 24px 6px;
   background-image:radial-gradient(rgba(28,22,12,.035) .7px, transparent .8px);
   background-size:4px 4px;
   -webkit-font-smoothing:antialiased;
@@ -56,7 +56,7 @@ body{
   gap:0;
   height:auto;
   margin:0;
-  padding:0 0 16px;
+  padding:0 0 12px;
   border-bottom:2px solid var(--ink);
 }
 
@@ -66,7 +66,7 @@ body{
   flex:0 0 auto;
   padding:0;
   font-family:var(--font-serif);
-  font-size:18px;
+  font-size:20px;
   font-weight:700;
   line-height:42px;
   letter-spacing:.06em;
@@ -81,14 +81,14 @@ body{
   order:4;
   display:flex;
   align-items:center;
-  height:34px;
+  height:36px;
   background:var(--card);
   border:1px solid var(--line);
   border-radius:2px;
 }
 .bar .stepper button{
   width:30px;
-  height:32px;
+  height:34px;
   background:transparent;
   border:0;
   color:var(--ink-3);
@@ -99,7 +99,7 @@ body{
 .bar .stepper span{
   padding:0 12px;
   font-family:var(--font-mono);
-  font-size:12px;
+  font-size:13px;
   font-weight:400;
   color:var(--ink);
   white-space:nowrap;
@@ -115,7 +115,7 @@ body{
   background:transparent;
   color:var(--ink-3);
   font-family:var(--font-sans);
-  font-size:13px;
+  font-size:14px;
   font-weight:400;
   line-height:1.2;
   letter-spacing:.1em;
@@ -144,8 +144,8 @@ body{
 }
 .bar > .btn.sm{
   order:5;
-  width:30px;
-  height:30px;
+  width:32px;
+  height:32px;
   margin-left:16px;
   padding:0;
   border:1px solid var(--ink);
@@ -153,8 +153,8 @@ body{
   background:transparent;
   color:var(--ink);
   font-family:var(--font-serif);
-  font-size:14px;
-  line-height:28px;
+  font-size:15px;
+  line-height:30px;
 }
 
 /* ---------- 周表：纸面 + 标题区 ---------- */
@@ -170,7 +170,7 @@ body{
 .console.single .center{
   display:grid;
   grid-template-columns:1fr auto;
-  column-gap:20px;
+  column-gap:24px;
   min-width:0;
 }
 .console.single .center > .center-hd,
@@ -184,7 +184,7 @@ body{
   display:flex;
   align-items:flex-end;
   gap:12px;
-  padding:24px 0 16px;
+  padding:14px 0 8px;
   border-bottom:0;
 }
 .console.single .center-hd h1,
@@ -215,13 +215,13 @@ body{
   align-items:center;
   justify-content:center;
   height:auto;
-  padding:8px 16px;
+  padding:9px 16px;
   border:1px solid var(--ink);
   border-radius:0;
   background:transparent;
   color:var(--ink);
   font-family:var(--font-sans);
-  font-size:12px;
+  font-size:13px;
   font-weight:400;
   line-height:1.2;
   letter-spacing:.08em;
@@ -235,7 +235,7 @@ body{
 .console.single .center-hd .rt .btn:last-child{
   border-color:transparent;
   color:var(--ink-3);
-  padding:8px 6px;
+  padding:9px 6px;
 }
 .console.single .center-hd .rt .btn:last-child:hover{
   background:transparent;
@@ -249,11 +249,11 @@ body{
   display:flex;
   align-items:center;
   gap:0;
-  padding:9px 0 12px;
+  padding:6px 0 6px;
   background:transparent;
   border-top:1px solid var(--line-2);
   border-bottom:0;
-  font-size:12px;
+  font-size:13px;
   color:var(--ink-3);
   overflow:hidden;
 }
@@ -262,7 +262,7 @@ body{
 }
 .console.single .leaderbar .lab{
   font-family:var(--font-mono);
-  font-size:10px;
+  font-size:11px;
   font-weight:400;
   letter-spacing:.16em;
   color:var(--accent);
@@ -275,7 +275,7 @@ body{
 }
 .console.single .leaderbar .st{
   color:var(--accent);
-  font-size:10px;
+  font-size:11px;
   font-weight:700;
 }
 .console.single .leaderbar .rt{
@@ -316,7 +316,7 @@ body{
   border:1px solid var(--ink);
   border-top:2px solid var(--ink);
   border-bottom:1px solid var(--ink);
-  padding:10px 10px 12px;
+  padding:11px 11px 12px;
   text-align:center;
   vertical-align:bottom;
   font-weight:400;
@@ -329,11 +329,11 @@ body{
   background:rgba(180,67,45,.09) !important;
 }
 .console.single table.grid thead th:first-child{
-  width:150px;
+  width:180px;
   padding-left:2px;
   text-align:left;
   font-family:var(--font-serif);
-  font-size:13px;
+  font-size:14px;
   font-weight:400;
   letter-spacing:.18em;
   color:var(--ink-3);
@@ -342,7 +342,7 @@ body{
   display:block;
   margin-bottom:4px;
   font-family:var(--font-serif);
-  font-size:16px;
+  font-size:19px;
   font-weight:700;
   line-height:1.2;
   letter-spacing:.06em;
@@ -351,7 +351,7 @@ body{
 .console.single table.grid thead th .md{
   display:block;
   font-family:var(--font-mono);
-  font-size:10px;
+  font-size:11px;
   font-weight:400;
   line-height:1.4;
   letter-spacing:.08em;
@@ -361,7 +361,7 @@ body{
   display:block;
   margin-top:6px;
   font-family:var(--font-mono);
-  font-size:9px;
+  font-size:10px;
   font-weight:400;
   line-height:1.4;
   letter-spacing:.04em;
@@ -370,13 +370,13 @@ body{
 .console.single table.grid thead th .daystate{
   display:inline-block;
   margin:7px 0 0;
-  padding:2px 6px;
+  padding:3px 7px;
   border:1px solid var(--line);
   border-radius:0;
   background:var(--card);
   color:var(--ink-3);
   font-family:var(--font-sans);
-  font-size:10px;
+  font-size:11px;
   font-weight:400;
   line-height:1.4;
   letter-spacing:.14em;
@@ -403,15 +403,15 @@ body{
 }
 
 .console.single table.grid tbody td{
-  height:46px;
+  height:48px;
   padding:0;
   border:1px solid var(--ink);
   background:transparent;
   vertical-align:middle;
 }
 .console.single table.grid tbody td.posthd{
-  width:150px;
-  padding:9px 9px 9px 2px;
+  width:180px;
+  padding:4px 10px 4px 2px;
   background:transparent;
   border:1px solid var(--ink);
   vertical-align:middle;
@@ -426,7 +426,7 @@ body{
   align-items:center;
   gap:0;
   font-family:var(--font-serif);
-  font-size:14px;
+  font-size:15.5px;
   font-weight:700;
   line-height:1.3;
   letter-spacing:.03em;
@@ -434,8 +434,8 @@ body{
   white-space:nowrap;
 }
 .console.single .posthd .g i{
-  width:6px;
-  height:6px;
+  width:7px;
+  height:7px;
   margin-right:8px;
   border-radius:50%;
   background:var(--accent);
@@ -456,12 +456,12 @@ body{
 .console.single table.grid tbody tr:nth-child(11) .posthd .g i{background:#8B8B8B;}
 
 .console.single table.grid tbody td.cell{
-  height:46px;
-  padding:6px 8px;
+  height:48px;
+  padding:4px 8px;
   text-align:left;
   vertical-align:middle;
   background:transparent;
-  font-size:13px;
+  font-size:15px;
 }
 .console.single table.grid tbody td.cell.col-sat{
   background:rgba(180,67,45,.06) !important;
@@ -478,46 +478,49 @@ body{
 
 .console.single .pc{
   display:inline-block;
-  margin:1px 2px;
-  padding:3px 4px;
-  border:0;
-  border-radius:0;
-  background:transparent;
+  margin:1px;
+  padding:3px 7px;
+  border:1px solid var(--line);
+  border-radius:6px;
+  background:var(--card);
   color:var(--ink);
   font-family:var(--font-sans);
-  font-size:13px;
-  font-weight:400;
+  font-size:24px;
+  font-weight:600;
   line-height:1.25;
   letter-spacing:.01em;
   white-space:nowrap;
   cursor:grab;
-  transition:background .12s;
+  -webkit-user-select:none;
+  user-select:none;
+  transition:all .14s;
 }
 .console.single .pc:hover{
-  background:rgba(28,22,12,.045);
-  border-color:transparent;
-  transform:none;
+  background:var(--accent-soft);
+  border-color:var(--accent-line);
+  transform:translateY(-1px);
 }
+.console.single .pc.dragging{opacity:.4;}
 .console.single .pc .st{
   margin-left:2px;
   color:var(--accent);
-  font-size:9px;
+  font-size:12px;
   font-weight:700;
 }
 .console.single .pc.vac{
   display:inline-flex;
   align-items:center;
   justify-content:center;
-  width:20px;
-  height:20px;
+  width:26px;
+  height:26px;
   margin:1px 2px;
   padding:0;
   border:1px solid var(--line);
   border-style:solid;
-  border-radius:0;
-  background:transparent;
+  border-radius:6px;
+  background:var(--card);
   color:var(--ink-3);
-  font-size:13px;
+  font-size:17px;
   font-weight:400;
   line-height:1;
   vertical-align:middle;
@@ -526,19 +529,19 @@ body{
 .console.single .pc.vac:hover{
   border-color:var(--ink);
   color:var(--ink);
-  background:transparent;
+  background:var(--accent-soft);
 }
 
 .console.single .pc.rest-off{
   display:inline-flex;
   align-items:center;
   margin:1px;
-  padding:2px 6px;
+  padding:2px 7px;
   border:1px solid var(--line);
-  border-radius:0;
-  background:rgba(250,246,238,.6);
+  border-radius:6px;
+  background:var(--card);
   color:var(--ink);
-  font-size:11px;
+  font-size:13px;
   line-height:1.4;
   cursor:grab;
   vertical-align:middle;
@@ -553,7 +556,7 @@ body{
   border-radius:0;
   background:transparent;
   color:var(--accent);
-  font-size:9px;
+  font-size:10px;
   font-weight:400;
 }
 .console.single .restcell{
@@ -563,7 +566,7 @@ body{
   display:block;
   text-align:center;
   font-family:var(--font-serif);
-  font-size:12px;
+  font-size:14px;
   font-weight:400;
   letter-spacing:.22em;
   color:var(--ink-3);
@@ -580,10 +583,10 @@ body{
 .console.single .center > .sub{
   grid-column:2;
   align-self:start;
-  padding-top:12px;
+  padding-top:8px;
   text-align:right;
   font-family:var(--font-mono);
-  font-size:11px;
+  font-size:12px;
   font-weight:400;
   line-height:1.6;
   letter-spacing:.02em;
@@ -594,10 +597,10 @@ body{
   display:flex;
   align-items:center;
   gap:0;
-  padding:12px 0 0;
-  font-size:11px;
+  padding:8px 0 0;
+  font-size:12px;
   font-weight:400;
-  line-height:1.6;
+  line-height:1.4;
   letter-spacing:.04em;
   color:var(--ink-3);
 }
@@ -622,14 +625,14 @@ body{
 .console.single .rulebox.has .rulebox-hd::before{content:"!";}
 .console.single .rulebox-hd .rt{
   margin-left:8px;
-  font-size:11px;
+  font-size:12px;
   font-weight:500;
   color:var(--ink);
   white-space:nowrap;
 }
 .console.single .rulebox-ok,
 .console.single .rulebox-ft{
-  font-size:11px;
+  font-size:12px;
   color:var(--ink-3);
   line-height:1.6;
   padding:8px 0 0;
