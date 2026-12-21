@@ -37,10 +37,51 @@
     }
   }
 
+  /* 初始一屏适配：周表页在窗口里放不下时整体等比缩小，保证打开就能看到完整表格。
+     只在 CSS 像素不足时向下缩放（最多 1），绝不放大；切到月表/统计/设置时还原为 1。 */
+  function fitWeek() {
+    var body = document.body;
+    if (!body) return;
+    var table = document.querySelector('table.grid');
+    if (!table) {
+      if (body.style.zoom) body.style.zoom = '';
+      return;
+    }
+    body.style.zoom = '1';
+    var root = document.getElementById('root');
+    var el = root && root.firstElementChild ? root.firstElementChild : null;
+    var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (!el || !vw || !vh) {
+      body.style.zoom = '';
+      return;
+    }
+    var rect = el.getBoundingClientRect();
+    var cs = window.getComputedStyle ? window.getComputedStyle(body) : null;
+    var pt = cs ? parseFloat(cs.paddingTop) || 0 : 0;
+    var pb = cs ? parseFloat(cs.paddingBottom) || 0 : 0;
+    var pl = cs ? parseFloat(cs.paddingLeft) || 0 : 0;
+    var pr = cs ? parseFloat(cs.paddingRight) || 0 : 0;
+    var h = rect.height + pt + pb;
+    var w = rect.width + pl + pr;
+    var z = 1;
+    if (h > vh) z = Math.min(z, (vh - 6) / h);
+    if (w > vw) z = Math.min(z, (vw - 6) / w);
+    if (z < 0.5) z = 0.5;
+    if (z > 0.999) {
+      body.style.zoom = '';
+      return;
+    }
+    body.style.zoom = String(Math.floor(z * 1000) / 1000);
+  }
+
   var timer = null;
   function schedule() {
     if (timer) clearTimeout(timer);
-    timer = setTimeout(markToday, 60);
+    timer = setTimeout(function () {
+      markToday();
+      fitWeek();
+    }, 80);
   }
 
   if (window.MutationObserver) {
@@ -50,4 +91,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', schedule);
   else schedule();
   window.addEventListener('load', schedule);
+  window.addEventListener('resize', schedule);
 })();
