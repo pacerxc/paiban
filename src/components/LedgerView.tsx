@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Dispatch, FormEvent, SetStateAction } from 'react'
 import type { AppData, LeaveRecord, LeaveType, LedgerEntry } from '../types'
-import { countRestDays, leavesInMonth } from '../lib/scheduler'
-import { buildLedger, dutySummary, ledgerDaysForLeave, SOURCE_LABEL } from '../lib/leave'
-import { currentMonth, diffDays, monthDates, shiftMonth, toISO } from '../lib/date'
+import { leavesInMonth } from '../lib/scheduler'
+import { buildLedger, dutySummary, ledgerDaysForLeave, restBreakdown, SOURCE_LABEL } from '../lib/leave'
+import { addDays, currentMonth, diffDays, monthDates, shiftMonth, toISO } from '../lib/date'
 import { uid } from '../lib/store'
 
 interface Props {
@@ -27,6 +27,12 @@ interface ToastState {
 }
 
 const LEAVE_TYPES: LeaveType[] = ['调休', '补休', '年假', '病假', '事假', '其他']
+
+/** 一条休假记录关联的台账条目 id（跨天休假会拆成多条；旧数据只有 ledgerId） */
+export function leaveLedgerIds(leave: LeaveRecord): string[] {
+  if (leave.ledgerIds?.length) return leave.ledgerIds
+  return leave.ledgerId ? [leave.ledgerId] : []
+}
 
 function LeaveIcon() {
   return (
@@ -161,7 +167,9 @@ export default function LedgerView({ data, setData, month, onMonthChange }: Prop
   const restStats = useMemo(
     () =>
       people.map((person) => {
-        const rest = countRestDays(data, person.id, dates)
+        // 月休 = 周日公休 + 表内不在岗登记 + 休假（与「月表」同一口径，调休半天记 0.5）
+        const breakdown = restBreakdown(data, person.id, dates)
+        const rest = breakdown.sunday + breakdown.offDuty + breakdown.leave
         return { person, rest, low: person.pool === 'main' && rest < quota }
       }),
     [people, data, dates, quota],
@@ -184,18 +192,27 @@ export default function LedgerView({ data, setData, month, onMonthChange }: Prop
       return
     }
     const entryDays = ledgerDaysForLeave(type, leaveDays)
-    const entry: LedgerEntry | null =
-      entryDays === null
-        ? null
-        : {
-            id: uid('ledger'),
-            personId,
-            date: start,
-            days: entryDays,
-            reason: `登记${type} ${leaveDays} 天`,
-            source: 'leave',
-            auto: true,
-          }
+    /**
+     * 跨天休假按天拆成多条台账，每条落在自己那天。
+     * 整段扣在开始日的话，跨月休假的下半段在下一个月的台账流水里看不到，
+     * 下月的调休余额会多算。
+     */
+    const entries: LedgerEntry[] = []
+    if (entryDays !== null) {
+      let cur = start
+      for (let i = 0; i < leaveDays; i++) {
+        entries.push({
+          id: uid('ledger'),
+          personId,
+          date: cur,
+          days: -1,
+          reason: `登记${type}`,
+          source: 'leave',
+          auto: true,
+        })
+        cur = addDays(cur, 1)
+      }
+    }
     const record: LeaveRecord = {
       id: uid('leave'),
       personId,
@@ -203,18 +220,19 @@ export default function LedgerView({ data, setData, month, onMonthChange }: Prop
       start,
       end,
       note: note.trim() || undefined,
-      ledgerId: entry?.id,
+      ledgerId: entries[0]?.id,
+      ledgerIds: entries.map((e) => e.id),
     }
     setData((prev) => ({
       ...prev,
       leaves: [record, ...prev.leaves],
-      ledger: entry ? [entry, ...prev.ledger] : prev.ledger,
+      ledger: [...entries, ...prev.ledger],
     }))
     setNote('')
     setToast({
       kind: 'ok',
       title: '已登记休假',
-      text: entry ? `并扣减台账 ${leaveDays} 天` : '未影响调休额度',
+      text: entries.length ? `并扣减台账 ${leaveDays} 天` : '未影响调休额度',
     })
   }
 
@@ -231,7 +249,9 @@ export default function LedgerView({ data, setData, month, onMonthChange }: Prop
         setData((prev) => ({
           ...prev,
           leaves: prev.leaves.filter((l) => l.id !== leave.id),
-          ledger: leave.ledgerId ? prev.ledger.filter((e) => e.id !== leave.ledgerId) : prev.ledger,
+          ledger: leaveLedgerIds(leave).length
+            ? prev.ledger.filter((e) => !leaveLedgerIds(leave).includes(e.id))
+            : prev.ledger,
         }))
         setToast({ kind: 'ok', title: '已删除休假记录', text: `${person} ${days} 天` })
       },

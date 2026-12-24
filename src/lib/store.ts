@@ -16,9 +16,6 @@ const STORAGE_KEY = 'paiban.data.v6'
 /** 历史版本 key，读取时按顺序尝试迁移 */
 const LEGACY_KEYS = ['paiban.data.v5', 'paiban.data.v4', 'paiban.data.v3', 'paiban.data.v2', 'paiban.data.v1']
 
-/** 一份手工覆盖至少要包含这些岗位才算完整 */
-const REQUIRED_POST_IDS = ['post_1', 'post_2', 'post_3', 'post_4', 'post_5', 'post_6', 'post_8', 'post_9']
-
 export const POST_COLORS = [
   '#0e7c66',
   '#b45309',
@@ -390,64 +387,67 @@ function normalizePeople(source: Raw, fallback: Person[]): Person[] {
 }
 
 /**
- * 岗位表合并：以种子为准保底，再吃用户改过的名字 / 编制 / 颜色。
+ * 岗位表合并：v6 的数据以用户为准，旧版本数据以模型为准补齐。
  *
- * 周六编制是模型口径（8 个核心位次均摊），不由旧数据带过来；
- * 「是否参与轮转环」「是否核心位次」也是模型口径，只认种子。
+ * 分两种情况：
+ * - 旧版本数据（version < 6，如 v5）没有「边境证」post_9 等新岗位 → 必须补齐，
+ *   否则迁移后少一个岗，排班与编制都不对。
+ * - v6 自己的数据 → 设置页删掉的岗位就是用户故意删的，不再从种子复活；
+ *   改过的名字/编制也保留。模型口径字段（ringSlot、106/107 的岗位性质）仍以模型为准。
  */
 function normalizePosts(source: Raw, fallback: Post[]): Post[] {
-  const result: Post[] = fallback.map((p) => ({ ...p }))
-  const byId = new Map(result.map((p) => [p.id, p]))
+  const seedById = new Map(fallback.map((p) => [p.id, p]))
+  const isLegacy = Number(source.version ?? 0) < 6
+  const result: Post[] = []
+
   if (Array.isArray(source.posts)) {
-    const extras: Post[] = []
     for (const [i, raw] of (source.posts as Raw[]).entries()) {
       const id = String(raw.id ?? '')
       // 旧「机动」岗（post_7）已并入 107 机动（post_9），不再保留
       if (id === 'post_7') continue
-      const base = byId.get(id)
-      if (!base) {
-        extras.push({
-          id: id || uid('post'),
-          name: String(raw.name ?? '未命名岗位'),
-          capacity: Math.max(0, Number(raw.capacity ?? 1) || 0),
-          saturdayCapacity: Math.max(0, Number(raw.saturdayCapacity ?? 1) || 0),
-          color: String(raw.color ?? POST_COLORS[i % POST_COLORS.length]),
-          separate: raw.separate === true,
-          flexMode: raw.flexMode === 'leftover' || raw.flexMode === 'available' ? raw.flexMode : undefined,
-        })
-        continue
+      const seed = seedById.get(id)
+      const post: Post = {
+        id: id || uid('post'),
+        name: String(raw.name ?? seed?.name ?? '未命名岗位'),
+        capacity: Math.max(0, Number(raw.capacity ?? seed?.capacity ?? 1) || 0),
+        saturdayCapacity: Math.max(0, Number(raw.saturdayCapacity ?? seed?.saturdayCapacity ?? 1) || 0),
+        color: String(raw.color ?? POST_COLORS[i % POST_COLORS.length]),
+        separate: raw.separate === true,
+        flexMode: raw.flexMode === 'leftover' || raw.flexMode === 'available' ? raw.flexMode : undefined,
+        ringSlot: seed?.ringSlot,
+        optional: seed?.optional,
+        hint: raw.hint ?? seed?.hint,
+        slotHints: raw.slotHints ?? seed?.slotHints,
       }
-      base.name = String(raw.name ?? base.name)
-      base.capacity = Math.max(0, Number(raw.capacity ?? base.capacity) || 0)
-      base.color = String(raw.color ?? base.color)
-      if (typeof raw.separate === 'boolean') base.separate = raw.separate
-      if (raw.flexMode === 'leftover' || raw.flexMode === 'available') base.flexMode = raw.flexMode
+      result.push(post)
     }
-    result.push(...extras)
   }
-  // 模型口径字段（同 ringSlot）：106 = 后台巡岗、107 = 机动（leftover，人数不限），
-  // 旧数据里的「扫描」「边境证」名称与编制一律以模型为准
+
+  // 旧版本数据缺的新岗位（边境证等）从种子补齐
+  if (isLegacy) {
+    const have = new Set(result.map((p) => p.id))
+    for (const seed of fallback) {
+      if (!have.has(seed.id)) result.push({ ...seed })
+    }
+  }
+
+  // 模型口径字段：106 = 后台巡岗、107 = 机动（leftover，人数不限）。
+  // 这些是岗位的**性质**，不是用户可自由改的显示文本 —— 但名字与编制仍以用户为准。
   for (const post of result) {
     if (post.id === 'post_4') {
-      post.name = '后台巡岗'
-      post.hint = '106'
-      post.slotHints = ['106（后台、巡岗）']
       post.ringSlot = true
-      post.capacity = 1
-      post.saturdayCapacity = 1
       post.flexMode = undefined
       post.optional = undefined
+      if (!post.hint) post.hint = '106'
+      if (!post.slotHints) post.slotHints = ['106（后台、巡岗）']
     }
     if (post.id === 'post_9') {
-      post.name = '机动'
-      post.hint = '107（边境证）'
-      post.slotHints = undefined
       post.flexMode = 'leftover'
-      post.capacity = 0
-      post.saturdayCapacity = 0
       post.optional = true
+      post.slotHints = undefined
+      if (!post.hint) post.hint = '107（边境证）'
     }
-    if (post.id === 'post_3') post.slotHints = ['104（校对）', '105（扫描）']
+    if (post.id === 'post_3' && !post.slotHints) post.slotHints = ['104（校对）', '105（扫描）']
   }
   return result
 }
@@ -495,7 +495,11 @@ export function normalize(input: Raw): AppData {
         entry.post_9 = [...(entry.post_9 ?? []), ...entry.post_7]
         delete entry.post_7
       }
-      const complete = REQUIRED_POST_IDS.every((id) => id in entry)
+      // 完整性按「当前岗位表」判定，不写死岗位清单：
+      // 用户在设置页删掉某个岗位后，那天的手工覆盖里自然没有这个键，
+      // 但其余岗位的安排仍是有效的，不该整条丢弃。
+      // 残缺覆盖（缺当前仍在的岗位）会让整天有岗位空着，直接丢弃、回到自动排班。
+      const complete = requiredPostIds.every((id) => id in entry)
       if (!complete) continue
       for (const id of requiredPostIds) if (!(id in entry)) entry[id] = []
       // 旧覆盖的位次数可能超过新编制（周六编制改成了 8 个位次均摊），
@@ -535,6 +539,12 @@ export function normalize(input: Raw): AppData {
           end: String(l.end),
           note: l.note ? String(l.note) : undefined,
           ledgerId: l.ledgerId ? String(l.ledgerId) : undefined,
+          // 跨天休假按天拆台账：旧数据只有 ledgerId，补成单元素数组
+          ledgerIds: Array.isArray(l.ledgerIds)
+            ? l.ledgerIds.map(String)
+            : l.ledgerId
+              ? [String(l.ledgerId)]
+              : undefined,
         }))
     : []
 
@@ -561,9 +571,9 @@ export function normalize(input: Raw): AppData {
     settings: {
       orgName: String(source.settings?.orgName ?? seed.settings.orgName),
       startDate: String(source.settings?.startDate ?? seed.settings.startDate),
-      restQuotaDays: Number(source.settings?.restQuotaDays ?? seed.settings.restQuotaDays) || 8,
-      minDailyHeadcount:
-        Number(source.settings?.minDailyHeadcount ?? seed.settings.minDailyHeadcount) || 8,
+      // 用 ?? 而不是 ||：0 是合法值（0 天额度 / 0 人最少在岗），|| 会把它吞回默认值
+      restQuotaDays: Number(source.settings?.restQuotaDays ?? seed.settings.restQuotaDays),
+      minDailyHeadcount: Number(source.settings?.minDailyHeadcount ?? seed.settings.minDailyHeadcount),
       firstTeam: source.settings?.firstTeam === 'B' ? 'B' : 'A',
       archiveDir: source.settings?.archiveDir ? String(source.settings.archiveDir) : undefined,
     },

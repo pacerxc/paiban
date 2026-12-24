@@ -2,12 +2,13 @@ import { useMemo, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction, DragEvent } from 'react'
 import type { AppData, LeaveRecord, Post } from '../types'
 import { addDays, parseISO, weekdayLabel } from '../lib/date'
-import { checkPersonPost, planDay, planRange } from '../lib/scheduler'
+import { checkPersonPost, planRange } from '../lib/scheduler'
 import type { DayPlan } from '../lib/scheduler'
 import { checkRules } from '../lib/rules'
 import { uid } from '../lib/store'
 import { exportWeekImage } from '../lib/weekImage'
 import { requestEditPermission } from '../lib/pastEdit'
+import { buildTableRows } from '../lib/rowOrder'
 
 interface Props {
   data: AppData
@@ -45,10 +46,11 @@ const ICON = {
   warn: 'M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01',
   alarm:
     'M12 9v4M12 17h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z',
-  copy: 'M8 8h12v12H8zM16 8V4H4v12h4',
-  archive: 'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
   undo: 'M3 7v6h6M3.5 13a9 9 0 1 0 2.1-6.4L3 9',
 }
+
+/** 周表休息行标签能切换的类型：调休 → 调休半天 → 休假 */
+const CYCLE_LEAVE_TYPES: LeaveRecord['type'][] = ['调休', '补休', '调休半天', '年假']
 
 function Icon({ d, size = 13 }: { d: string; size?: number }) {
   return (
@@ -72,21 +74,7 @@ function shortDate(date: string): string {
   return `${d.getMonth() + 1}.${d.getDate()}`
 }
 
-/** Excel 里的固定行序：101、102/103、104/105、106、填表、107、拍照、512 */
-const ROW_RANK: Record<string, number> = {
-  post_1: 1,
-  post_2: 2,
-  post_3: 3,
-  post_4: 4,
-  post_6: 5,
-  post_9: 6,
-  post_5: 7,
-  post_8: 8,
-}
-
-function rowRank(id: string): number {
-  return ROW_RANK[id] ?? 100
-}
+/** Excel 里的固定行序：101、102/103、104/105、106、填表、107、拍照、512（基准见 lib/rowOrder） */
 
 export default function Console({ data, weekStart, setData, notify, onArchive, archived }: Props) {
   const dates = useMemo(
@@ -108,21 +96,10 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
   const activeCount = data.people.filter((p) => p.active).length
 
   /** 行序 = 真实 Excel 第一列：101 → 102/103 → 104/105 → 106 → 填表 → 107 → 拍照 → 512 */
-  const rows = useMemo<RowDef[]>(() => {
-    const out: RowDef[] = []
-    const ordered = [...data.posts.filter((p) => !p.separate), ...data.posts.filter((p) => p.separate)]
-    ordered.sort((a, b) => rowRank(a.id) - rowRank(b.id))
-    for (const post of ordered) {
-      const counter = post.separate === true
-      const labels = post.slotHints ?? []
-      if (labels.length > 1) {
-        labels.forEach((label, i) => out.push({ post, slot: i, label, counter }))
-      } else {
-        out.push({ post, slot: null, label: labels[0] ?? post.hint ?? post.name, counter })
-      }
-    }
-    return out
-  }, [data.posts])
+  const rows = useMemo<RowDef[]>(
+    () => buildTableRows(data.posts).map((r) => ({ post: r.post, slot: r.slot, label: r.label, counter: r.counter })),
+    [data.posts],
+  )
 
   /* ------------------------------------------------------------ 槽位 */
 
@@ -137,7 +114,11 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
     const base: Slots = override
       ? (override[postId] ?? []).slice(0, cap)
       : (plan.byPost.get(postId) ?? []).slice(0, cap)
-    const arr: Slots = [...base]
+    // 手工覆盖里若还留着当天已休假的人，渲染时过滤掉 ——
+    // 否则他既显示在岗位上、又在休息行出现一次（幽灵名），
+    // 表头「在岗 N」也会与可见姓名对不上。
+    const onLeave = plan.onLeavePersonIds
+    const arr: Slots = base.map((x) => (x && onLeave.includes(x) ? null : x))
     while (arr.length < cap) arr.push(null)
     // 机动岗（107）：与上一版一致 —— 人名按倒序显示，末尾留一个「＋」位
     if (isLeftover) {
@@ -334,14 +315,38 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
           srcArr[at] = displaced
         }
         if (source.date !== date) dayPlans[source.date] = srcDay
+        notify(
+          warnings.length > 0 ? 'err' : 'ok',
+          `${personById.get(drag.personId)?.name ?? ''} 已调岗`,
+          warnings.length > 0
+            ? `违反规则：${warnings.join('　')}`
+            : `${personById.get(displaced)?.name ?? ''} 换到「${postById.get(postId)?.name ?? ''}」的来源位次`,
+        )
+      } else {
+        // 从休息行拖进已占用的格子：原占位者被挤下来，**不能凭空消失**。
+        // 退回休息行（记一条当天调休），语义上就是「这个位子换人了，他今天休息」。
+        const ledgerId = uid('ledger')
+        leaves = [
+          ...leaves,
+          {
+            id: uid('leave'),
+            personId: displaced,
+            type: '调休',
+            start: date,
+            end: date,
+            ledgerId,
+          },
+        ]
+        ledger = [
+          ...ledger,
+          { id: ledgerId, personId: displaced, date, days: -1, reason: '调休', source: 'leave', auto: true },
+        ]
+        notify(
+          'info',
+          `${personById.get(drag.personId)?.name ?? ''} 已调岗`,
+          `${personById.get(displaced)?.name ?? ''} 退回休息行（当天调休）`,
+        )
       }
-      notify(
-        warnings.length > 0 ? 'err' : 'ok',
-        `${personById.get(drag.personId)?.name ?? ''} 已调岗`,
-        warnings.length > 0
-          ? `违反规则：${warnings.join('　')}`
-          : `${personById.get(displaced)?.name ?? ''} 换到「${postById.get(postId)?.name ?? ''}」的来源位次`,
-      )
     } else {
       notify(
         warnings.length > 0 ? 'err' : 'ok',
@@ -371,8 +376,20 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
       end: date,
       ledgerId,
     }
+    // 同一天若已有手工覆盖，把这个人从各岗位槽位里剔除 ——
+    // 否则他既在岗位上、又在休息行出现（幽灵名），且引擎已把他算作休假。
+    const dayPlans = { ...data.dayPlans }
+    const override = dayPlans[date]
+    if (override) {
+      const next: Record<string, (string | null)[]> = {}
+      for (const [postId, slots] of Object.entries(override)) {
+        next[postId] = slots.map((s) => (s === personId ? null : s))
+      }
+      dayPlans[date] = next
+    }
     setData({
       ...data,
+      dayPlans,
       leaves: [...data.leaves, leave],
       ledger: [
         ...data.ledger,
@@ -386,12 +403,36 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
    * 休息行标签：调休 → 调休半天 → 休假 → 调休 三态循环。
    *
    * 「调休半天」只影响统计与台账（按 0.5 天扣减），当天在表里仍然是整天不在岗。
+   *
+   * 两种情况不在周表里改型（改了会静默改掉整条记录）：
+   * - 多天休假（start ≠ end）：周表只显示其中一天，改类型会整段生效
+   * - 病假 / 事假 / 其他：不在「调休 / 调休半天 / 休假」三态里
+   * 这两种都提示去「统计」页的休假登记里删除后重新登记。
    */
   function toggleLeaveType(date: string, personId: string) {
     const plan = plans.get(date)!
     const existing = data.leaves.find(
       (l) => l.personId === personId && l.start <= date && l.end >= date,
     )
+    const name = personById.get(personId)?.name ?? ''
+
+    if (existing && existing.start !== existing.end) {
+      notify(
+        'info',
+        `${name} ${shortDate(date)} 属于多天休假`,
+        `${existing.start} ~ ${existing.end} 整段生效，请到「统计」页的休假登记里删除后重新登记`,
+      )
+      return
+    }
+
+    if (existing && !CYCLE_LEAVE_TYPES.includes(existing.type)) {
+      notify(
+        'info',
+        `${name} ${shortDate(date)} 是${existing.type}`,
+        '周表只能切换「调休 / 调休半天 / 休假」，改类型请到「统计」页的休假登记里删除后重新登记',
+      )
+      return
+    }
 
     // 当前态：有休假记录看记录，没有记录时工作日轮休日算调休，其余算休假
     const rawType = existing?.type
@@ -413,7 +454,15 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
 
     // 台账：调休扣 1 天，调休半天扣 0.5 天，休假不占额度
     let ledger = data.ledger
-    if (existing?.ledgerId) ledger = ledger.filter((e) => e.id !== existing.ledgerId)
+    if (existing) {
+      // 旧数据可能拆成多条台账（跨天休假），一起清掉
+      const ids = existing.ledgerIds?.length
+        ? existing.ledgerIds
+        : existing.ledgerId
+          ? [existing.ledgerId]
+          : []
+      if (ids.length) ledger = ledger.filter((e) => !ids.includes(e.id))
+    }
     let ledgerId: string | undefined
     if (next === '调休' || next === '调休半天') {
       ledgerId = uid('ledger')
@@ -432,10 +481,21 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
     }
 
     const leaves = existing
-      ? data.leaves.map((l) => (l.id === existing.id ? { ...l, type: next, ledgerId } : l))
+      ? data.leaves.map((l) =>
+          l.id === existing.id
+            ? { ...l, type: next, ledgerId, ledgerIds: ledgerId ? [ledgerId] : undefined }
+            : l,
+        )
       : [
-          ...data.leaves,
-          { id: uid('leave'), personId, type: next, start: date, end: date, ledgerId } as LeaveRecord,
+          {
+            id: uid('leave'),
+            personId,
+            type: next,
+            start: date,
+            end: date,
+            ledgerId,
+            ledgerIds: ledgerId ? [ledgerId] : undefined,
+          } as LeaveRecord,
         ]
 
     setData({ ...data, leaves, ledger })
@@ -507,11 +567,17 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
 
   /* ------------------------------------------------------- 顶部操作 */
 
+  /**
+   * 清除本周的手工岗位调整（dayPlans），恢复自动排班。
+   *
+   * 只清岗位安排：状态文字（元旦值班等）与休假登记是单独录的，
+   * 一并抹掉会连带毁掉用户特意设的假日设置。
+   */
   function resetWeek() {
     const dayPlans = { ...data.dayPlans }
     for (const date of dates) delete dayPlans[date]
     setData({ ...data, dayPlans })
-    notify('info', '本周调整已清除', '恢复为自动排班')
+    notify('info', '已清除本周手工调整', '岗位安排已恢复自动排班；状态文字与休假登记保留')
   }
 
   /** 休息行名单：{ id, 标签, 是否休假类 } */
@@ -540,46 +606,6 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
       }
     }
     return out
-  }
-
-  function copyWeekText() {
-    const lines: string[] = [`${data.settings.orgName}排班 ${weekStart} ~ ${dates[6]}`]
-    for (const date of dates) {
-      const plan = plans.get(date)!
-      lines.push('', `${weekdayLabel(date)} ${shortDate(date)}（${plan.working ? '上班' : '放假'}）`)
-      if (!plan.working) {
-        lines.push('全员休息')
-        continue
-      }
-      for (const row of rows) {
-        const slots = slotsOf(date, row.post.id, plan)
-        const names = (row.slot === null ? slots : [slots[row.slot]])
-          .filter((id): id is string => !!id)
-          .map((id) => personById.get(id)?.name ?? '')
-        lines.push(`${row.label}：${names.join('、') || '—'}`)
-      }
-      const rest = restList(plan)
-      lines.push(
-        `休息：${rest.map((r) => `${personById.get(r.id)?.name ?? ''}（${r.tag}）`).join('、') || '—'}`,
-      )
-    }
-    const text = lines.join('\n')
-    const done = () => notify('ok', '本周文本已复制', '直接粘贴到群里即可')
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done))
-    } else {
-      fallbackCopy(text, done)
-    }
-  }
-
-  function fallbackCopy(text: string, done: () => void) {
-    const ta = document.createElement('textarea')
-    ta.value = text
-    document.body.appendChild(ta)
-    ta.select()
-    document.execCommand('copy')
-    ta.remove()
-    done()
   }
 
   /* ---------------------------------------------------------- 渲染 */
@@ -645,7 +671,12 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
             >
               导出图片
             </button>
-            <button type="button" className="btn" onClick={resetWeek} title="清除本周所有手工调整">
+            <button
+              type="button"
+              className="btn"
+              onClick={resetWeek}
+              title="清除本周的岗位手工调整（状态文字与休假登记保留）"
+            >
               <Icon d={ICON.undo} />
               重置本周
             </button>
@@ -674,7 +705,9 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
                   </span>
                 ))}
               {vacantLeaders.length > 0 && (
-                <span className="bad">{vacantLeaders.length} 天需指定代理组长</span>
+                <span className="bad" title="当天没有在岗的组长，程序无法自动指派">
+                  {vacantLeaders.length} 天无在岗组长
+                </span>
               )}
             </span>
           )}
@@ -808,6 +841,9 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
                       const person = personById.get(id)
                       if (!person) return null
                       const clickable = plan.working && kind !== 'off'
+                      // 病假 / 事假 / 其他不在周表的三态里，改型要去「统计」页 —— 标签也不给切换入口
+                      const switchable =
+                        clickable && (kind !== 'leave' || CYCLE_LEAVE_TYPES.includes(tag as LeaveRecord['type']))
                       return (
                         <span
                           key={id}
@@ -820,11 +856,13 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
                           <sup
                             className={`leave-tag ${tag === '调休' || tag === '调休半天' ? 't-adjust' : tag === '休假' ? 't-leave' : 't-off'}`}
                             title={
-                              clickable
+                              switchable
                                 ? `当前：${tag}，点一下切换：调休 → 调休半天 → 休假`
-                                : `当前：${tag}`
+                                : clickable
+                                  ? `当前：${tag}（周表只切换「调休 / 调休半天 / 休假」，改类型请到「统计」页的休假登记）`
+                                  : `当前：${tag}`
                             }
-                            onClick={clickable ? () => toggleLeaveType(date, id) : undefined}
+                            onClick={switchable ? () => toggleLeaveType(date, id) : undefined}
                           >
                             {tag === '调休半天' ? '调半' : tag}
                           </sup>

@@ -1,7 +1,8 @@
 import * as XLSX from 'xlsx'
 import type { AppData } from '../types'
-import { addDays, monthDates, parseISO, weekdayLabel } from './date'
+import { addDays, parseISO, weekdayLabel } from './date'
 import { planRange } from './scheduler'
+import { buildTableRows } from './rowOrder'
 
 /**
  * 周表 xlsx：主表格原样。
@@ -31,31 +32,24 @@ export function buildWeekWorkbook(data: AppData, weekStart: string): XLSX.WorkBo
     }),
   ])
 
-  // 行序与周表一致：多人岗按 slotHints 拆行
-  const ordered = [...data.posts.filter((p) => !p.separate), ...data.posts.filter((p) => p.separate)]
-  for (const post of ordered) {
-    const labels = post.slotHints ?? []
-    const rowDefs =
-      labels.length > 1
-        ? labels.map((label, i) => ({ label, slot: i as number | null }))
-        : [{ label: labels[0] ?? post.hint ?? post.name, slot: null }]
-    for (const def of rowDefs) {
-      rows.push([
-        def.label,
-        ...dates.map((date) => {
-          const plan = plans.get(date)!
-          if (!plan.working) return ''
-          const ids = (plan.byPost.get(post.id) ?? []).filter((id) => plan.byPerson.get(id))
-          const pick = def.slot === null ? ids : ids[def.slot] ? [ids[def.slot]!] : []
-          return pick
-            .map((id) => {
-              const name = nameById.get(id) ?? ''
-              return plan.leaderId === id || plan.counterLeaderId === id ? `${name}★` : name
-            })
-            .join('、')
-        }),
-      ])
-    }
+  // 行序与周表一致：与导出图共用 buildTableRows（101…106 → 填表 → 107 → 拍照 → 512），多人岗按 slotHints 拆行
+  for (const def of buildTableRows(data.posts)) {
+    const post = def.post
+    rows.push([
+      def.label,
+      ...dates.map((date) => {
+        const plan = plans.get(date)!
+        if (!plan.working) return ''
+        const ids = (plan.byPost.get(post.id) ?? []).filter((id) => plan.byPerson.get(id))
+        const pick = def.slot === null ? ids : ids[def.slot] ? [ids[def.slot]!] : []
+        return pick
+          .map((id) => {
+            const name = nameById.get(id) ?? ''
+            return plan.leaderId === id || plan.counterLeaderId === id ? `${name}★` : name
+          })
+          .join('、')
+      }),
+    ])
   }
 
   rows.push([
@@ -90,58 +84,6 @@ export function buildWeekWorkbook(data: AppData, weekStart: string): XLSX.WorkBo
   return wb
 }
 
-/** 人员月表 xlsx：人员 × 日期 */
-export function buildMonthWorkbook(data: AppData, month: string): XLSX.WorkBook {
-  const dates = monthDates(month)
-  const plans = planRange(data, dates)
-  const people = data.people.filter((p) => p.active).sort((a, b) => a.order - b.order)
-
-  const rows: Array<Array<string | number>> = [
-    [
-      '序号',
-      '姓名',
-      ...dates.map((date) => {
-        const d = parseISO(date)
-        return `${d.getMonth() + 1}/${d.getDate()} ${weekdayLabel(date)}`
-      }),
-      '上班天数',
-      '休假天数',
-      '休息天数',
-    ],
-  ]
-  people.forEach((person, i) => {
-    const row: Array<string | number> = [i + 1, person.name]
-    let work = 0
-    let leave = 0
-    let rest = 0
-    for (const date of dates) {
-      const plan = plans.get(date)!
-      let text: string
-      let restWeight = 1
-      if (plan.onLeavePersonIds.includes(person.id)) {
-        const type = plan.leaveTypeByPerson.get(person.id)
-        text = type === '调休半天' ? '调半' : '假'
-        if (text === '调半') restWeight = 0.5
-      } else if (!plan.working) text = '放'
-      else {
-        const postId = plan.byPerson.get(person.id)
-        text = postId ? (data.posts.find((p) => p.id === postId)?.name ?? '在岗') : '休'
-      }
-      if (text === '假') leave++
-      else if (text === '休' || text === '放' || text === '调半') rest += restWeight
-      else work++
-      row.push(text)
-    }
-    row.push(work, leave, rest)
-    rows.push(row)
-  })
-
-  const sheet = XLSX.utils.aoa_to_sheet(rows)
-  sheet['!cols'] = [{ wch: 5 }, { wch: 10 }, ...dates.map(() => ({ wch: 9 }))]
-  const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, sheet, month)
-  return wb
-}
 
 /** 下载 xlsx（在线网页版 / 手动保存） */
 export function downloadWorkbook(wb: XLSX.WorkBook, filename: string): void {

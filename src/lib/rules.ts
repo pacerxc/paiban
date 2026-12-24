@@ -172,7 +172,7 @@ function checkPeople(ctx: Context): void {
         postId,
         title: `${title}（当天是${name}的轮休日）`,
         rule: '每周固定轮休日不上岗。',
-        fix: `把${name}从当天排班里撤下，或到「设置」页改掉她的固定轮休日。`,
+        fix: `把${name}从当天排班里撤下。`,
       })
     }
 
@@ -221,7 +221,7 @@ function checkPeople(ctx: Context): void {
         postId,
         title,
         rule: '个人岗位限制。',
-        fix: `${name}只允许上「${allowed}」，换到允许的岗位，或到「设置」页放宽她的岗位限制。`,
+        fix: `${name}只允许上「${allowed}」，把她换到允许的岗位。`,
       })
     }
   }

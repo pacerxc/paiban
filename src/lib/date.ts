@@ -30,10 +30,6 @@ export function startOfWeek(iso: string): string {
   return toISO(d)
 }
 
-export function endOfWeek(iso: string): string {
-  return addDays(startOfWeek(iso), 6)
-}
-
 /** b - a 的天数 */
 export function diffDays(a: string, b: string): number {
   const ms = parseISO(b).getTime() - parseISO(a).getTime()
@@ -52,10 +48,6 @@ export function formatMonthDay(iso: string): string {
   return `${d.getMonth() + 1}月${d.getDate()}日`
 }
 
-export function formatDateRange(start: string, end: string): string {
-  return `${formatMonthDay(start)} - ${formatMonthDay(end)}`
-}
-
 export function currentMonth(): string {
   return toISO(new Date()).slice(0, 7)
 }
@@ -71,20 +63,6 @@ export function shiftMonth(month: string, delta: number): string {
 export function shiftWeek(weekStart: string, delta: number): string {
   const next = addDays(weekStart, delta * 7)
   return next < EARLIEST_WEEK ? EARLIEST_WEEK : next
-}
-
-/** 某个月覆盖到的所有周（周一为每周起点） */
-export function monthWeeks(month: string): string[] {
-  const [y, m] = month.split('-').map(Number)
-  const first = `${month}-01`
-  const last = `${month}-${pad(new Date(y, m, 0).getDate())}`
-  const weeks: string[] = []
-  let cur = startOfWeek(first)
-  while (cur <= last) {
-    weeks.push(cur)
-    cur = addDays(cur, 7)
-  }
-  return weeks
 }
 
 export function weekdayLabel(iso: string): string {

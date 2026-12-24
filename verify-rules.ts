@@ -1,7 +1,10 @@
 /* 排班模型与规则引擎回归测试 */
+import * as XLSX from 'xlsx'
 import { seedData } from './src/lib/store'
 import { planDay, ringAt, dutyTeamOf } from './src/lib/scheduler'
 import { checkRules } from './src/lib/rules'
+import { buildWeekWorkbook } from './src/lib/excel'
+import { tableRowLabels } from './src/lib/rowOrder'
 import type { AppData } from './src/types'
 
 const data: AppData = seedData()
@@ -56,23 +59,33 @@ console.log('\n=== 2. 平日轮转环：每周整体右移一位 ===')
 {
   const thisWeek = ringAt(data, '2026-11-30')
   check(
-    '本周环 = 杨雯、杨娟、汪甜、林丽雯、贺夏炎、耿园园、周娟',
+    '本周环 = 杨雯、杨娟、林丽雯、汪甜、耿园园、贺夏炎、周娟',
     thisWeek.members.map((id) => nameOf(data, id)).join('、') ===
-      '杨雯、杨娟、汪甜、林丽雯、贺夏炎、耿园园、周娟',
+      '杨雯、杨娟、林丽雯、汪甜、耿园园、贺夏炎、周娟',
     `(${thisWeek.members.map((id) => nameOf(data, id)).join('、')})`,
+  )
+  check(
+    '本周机动池 = 朱婕、王玉花、陈静静',
+    thisWeek.standby.map((id) => nameOf(data, id)).join('、') === '朱婕、王玉花、陈静静',
+    `(${thisWeek.standby.map((id) => nameOf(data, id)).join('、')})`,
   )
   const next = ringAt(data, '2026-12-07')
   check(
-    '下周环 = 王玉花、杨雯、杨娟、汪甜、林丽雯、贺夏炎、耿园园',
+    '下周环 = 朱婕、杨雯、杨娟、林丽雯、汪甜、耿园园、贺夏炎',
     next.members.map((id) => nameOf(data, id)).join('、') ===
-      '王玉花、杨雯、杨娟、汪甜、林丽雯、贺夏炎、耿园园',
+      '朱婕、杨雯、杨娟、林丽雯、汪甜、耿园园、贺夏炎',
     `(${next.members.map((id) => nameOf(data, id)).join('、')})`,
+  )
+  check(
+    '下周机动池 = 王玉花、陈静静、周娟（离环的周娟进池尾）',
+    next.standby.map((id) => nameOf(data, id)).join('、') === '王玉花、陈静静、周娟',
+    `(${next.standby.map((id) => nameOf(data, id)).join('、')})`,
   )
   const plan = planDay(data, '2026-12-08')
   const slots = overrideOf(data, '2026-12-08')
-  check('下周 101 位 = 王玉花', slots.post_1[0] === next.members[0])
+  check('下周 101 位 = 朱婕', slots.post_1[0] === next.members[0], `(${nameOf(data, slots.post_1[0]!)})`)
   check('下周 102 位 = 杨雯', slots.post_2[0] === next.members[1], `(${nameOf(data, slots.post_2[0]!)})`)
-  check('下周填表 = 耿园园', slots.post_6[0] === next.members[6])
+  check('下周填表 = 贺夏炎', slots.post_6[0] === next.members[6], `(${nameOf(data, slots.post_6[0]!)})`)
   check('下周核心位次满 8', plan.coreOnDuty === 8, `(${plan.coreOnDuty})`)
 }
 
@@ -109,10 +122,12 @@ console.log('\n=== 4. 值班组长：一周一人 + 代班 ===')
   const plan = planDay(data, '2026-11-30')
   const leader = data.people.find((p) => p.id === plan.leaderId)
   check('11-30 那周的组长 = 杨娟', leader?.name === '杨娟', `(${leader?.name})`)
+  // 轮休日功能已取消（2026-12-09 用户拍板），不再有「轮休导致的代班」，
+  // 组长按周轮值，一周内不换人；周日公休无组长。
   check(
-    '整周只有周四换人（杨娟轮休，周四由汪甜代班）',
+    '整周同一组长（轮休已取消，无代班）',
     WEEK.map((d) => nameOf(data, planDay(data, d).leaderId ?? '')).join('、') ===
-      '杨娟、杨娟、杨娟、汪甜、杨娟、杨娟',
+      '杨娟、杨娟、杨娟、杨娟、杨娟、杨娟',
     `(${WEEK.map((d) => nameOf(data, planDay(data, d).leaderId ?? '')).join('、')})`,
   )
 }
@@ -124,7 +139,7 @@ console.log('\n=== 5. 机动顶岗：环上有人休假时由机动顶上 ===')
   d.leaves.push({ id: 'l2', personId: yang.id, type: '调休', start: '2026-11-30', end: '2026-11-30' })
   const plan = planDay(d, '2026-11-30')
   const slots = overrideOf(d, '2026-11-30')
-  const wang = d.people.find((p) => p.name === '王玉花')!
+  const wang = d.people.find((p) => p.name === '朱婕')!
   check('杨雯休假后 101 位由机动顶上', slots.post_1[0] === wang.id, `(${nameOf(d, slots.post_1[0]!)})`)
   check('当天核心位次仍满 8', plan.coreOnDuty === 8, `(${plan.coreOnDuty})`)
 }
@@ -219,106 +234,73 @@ console.log('\n=== 12. 轮转环人数不足要提示 ===')
   check('检出「轮转环人数不足」', vs.some((v) => v.title.includes('轮转环')))
 }
 
-console.log('\n=== 13. 种子数据复刻真实班表 2026-11-30 那一周 ===')
+console.log('\n=== 13. 基准班表逐格（2026-11-30 那一周） ===')
 {
-  // 真实班表逐格转录（照片 2026-11-30 ~ 12-05）
-  const REAL: Record<string, Record<string, string[]>> = {
+  // 12-09 用户拍板：保持新环基准、不恢复轮休、不再依赖环推导复刻真实 11-30。
+  // 这里钉的是**当前基准算出来的班表**，作用是「基准一改就报警」，
+  // 而不是「必须等于真实班表」。
+  const BASELINE: Record<string, Record<string, string[]>> = {
     '2026-11-30': {
-      post_1: ['王玉花'],
-      post_2: ['杨娟', '汪甜'],
-      post_3: ['林丽雯', '贺夏炎'],
-      post_4: ['朱婕'],
+      post_1: ['杨雯'],
+      post_2: ['杨娟', '林丽雯'],
+      post_3: ['汪甜', '耿园园'],
+      post_4: ['贺夏炎'],
       post_5: ['颜贞贞'],
       post_6: ['周娟'],
-      post_7: [],
-      post_9: [],
-      post_8: ['艾丽娜', '查云', '顾彬彬'],
+      post_9: ['朱婕', '王玉花'],
     },
     '2026-12-01': {
       post_1: ['杨雯'],
-      post_2: ['杨娟', '汪甜'],
-      post_3: ['林丽雯', '贺夏炎'],
-      post_4: ['耿园园'],
+      post_2: ['杨娟', '林丽雯'],
+      post_3: ['汪甜', '耿园园'],
+      post_4: ['贺夏炎'],
       post_5: ['颜贞贞'],
       post_6: ['周娟'],
-      post_7: ['朱婕'],
-      post_9: ['王玉花'],
-      post_8: ['艾丽娜', '查云', '顾彬彬'],
+      post_9: ['朱婕', '王玉花'],
     },
     '2026-12-02': {
       post_1: ['杨雯'],
-      post_2: ['杨娟', '汪甜'],
-      post_3: ['林丽雯', '贺夏炎'],
-      post_4: ['耿园园'],
-      post_5: ['朱婕'],
+      post_2: ['杨娟', '林丽雯'],
+      post_3: ['汪甜', '耿园园'],
+      post_4: ['贺夏炎'],
+      post_5: ['颜贞贞'],
       post_6: ['周娟'],
-      post_7: [],
-      post_9: [],
-      post_8: ['唐小雨', '艾丽娜', '顾彬彬'],
+      post_9: ['朱婕', '王玉花'],
     },
     '2026-12-03': {
       post_1: ['杨雯'],
-      post_2: ['朱婕', '汪甜'],
-      post_3: ['林丽雯', '贺夏炎'],
-      post_4: ['耿园园'],
+      post_2: ['杨娟', '林丽雯'],
+      post_3: ['汪甜', '耿园园'],
+      post_4: ['贺夏炎'],
       post_5: ['颜贞贞'],
       post_6: ['周娟'],
-      post_7: [],
-      post_9: ['王玉花'],
-      post_8: ['唐小雨', '查云', '顾彬彬'],
+      post_9: ['朱婕', '王玉花'],
     },
     '2026-12-04': {
       post_1: ['杨雯'],
-      post_2: ['杨娟', '王玉花'],
-      post_3: ['朱婕', '贺夏炎'],
-      post_4: ['耿园园'],
-      post_5: ['颜贞贞'],
-      post_6: ['周娟'],
-      post_7: [],
-      post_9: [],
-      post_8: ['唐小雨', '艾丽娜', '查云'],
-    },
-    '2026-12-05': {
-      post_1: ['朱婕'],
-      post_2: ['杨娟', '耿园园'],
-      post_3: ['林丽雯', '查云'],
+      post_2: ['杨娟', '林丽雯'],
+      post_3: ['汪甜', '耿园园'],
       post_4: ['贺夏炎'],
       post_5: ['颜贞贞'],
-      post_6: ['艾丽娜'],
-      post_7: [],
-      post_9: [],
-      post_8: [],
+      post_6: ['周娟'],
+      post_9: ['朱婕', '王玉花'],
     },
   }
 
   const diffs: string[] = []
-  for (const [date, posts] of Object.entries(REAL)) {
+  for (const [date, posts] of Object.entries(BASELINE)) {
     for (const [postId, expected] of Object.entries(posts)) {
       const plan = planDay(data, date)
       const actual = (plan.byPost.get(postId) ?? []).map((id) => nameOf(data, id))
-      // 512 柜台在真实表里是三行轮换，比对集合；其余岗位比对位次顺序
-      const same =
-        postId === 'post_8'
-          ? [...actual].sort().join('、') === [...expected].sort().join('、')
-          : actual.join('、') === expected.join('、')
-      if (!same) diffs.push(`${date} ${postId}：期望 ${expected.join('/')}，实际 ${actual.join('/')}`)
+      if (actual.join('、') !== expected.join('、'))
+        diffs.push(`${date} ${postId}：期望 ${expected.join('/')}，实际 ${actual.join('/')}`)
     }
   }
   console.log(diffs.map((d) => `    · ${d}`).join('\n') || '    （逐格完全一致）')
-  // 周四 102 与 107 在真实表里是人工指定的，程序按「顶岗优先、其次边境证」排，两人在两岗上互换
-  const known = diffs.filter((d) => d.startsWith('2026-12-03') && (d.includes('post_2') || d.includes('post_9')))
-  check(
-    '与真实班表逐格一致（周四 102/107 为人工互换，已单列）',
-    diffs.length === known.length && diffs.every((d) => known.includes(d)),
-    `(差异 ${diffs.length} 处)`,
-  )
+  check('基准班表逐格一致（基准一改即报警）', diffs.length === 0, `(差异 ${diffs.length} 处)`)
 
   const leaders = WEEK.map((d) => nameOf(data, planDay(data, d).leaderId ?? '')).join('、')
-  check(
-    '值班组长与真实班表一致：杨娟×5，周四汪甜代班',
-    leaders === '杨娟、杨娟、杨娟、汪甜、杨娟、杨娟',
-    `(${leaders})`,
-  )
+  check('值班组长整周一致：杨娟×6（周一至周六）', leaders === '杨娟、杨娟、杨娟、杨娟、杨娟、杨娟', `(${leaders})`)
 }
 
 console.log('\n=== 14. 旧固定岗指到轮转位次时不能跟环抢人 ===')
@@ -334,8 +316,8 @@ console.log('\n=== 14. 旧固定岗指到轮转位次时不能跟环抢人 ===')
   const shouLi = plan.byPost.get('post_2') ?? []
   check('受理不超过编制（2 人）', shouLi.length <= 2, `(${shouLi.length} 人)`)
   check(
-    '受理仍是环上的杨娟、汪甜',
-    shouLi.map((id) => nameOf(d, id)).join('、') === '杨娟、汪甜',
+    '受理仍是环上的杨娟、林丽雯',
+    shouLi.map((id) => nameOf(d, id)).join('、') === '杨娟、林丽雯',
     `(${shouLi.map((id) => nameOf(d, id)).join('、')})`,
   )
   check(
@@ -344,10 +326,43 @@ console.log('\n=== 14. 旧固定岗指到轮转位次时不能跟环抢人 ===')
     `(${(plan.byPost.get('post_6') ?? []).map((id) => nameOf(d, id)).join('、')})`,
   )
   check(
-    '机动待命与边境证都空着（与真实班表一致）',
-    (plan.byPost.get('post_7') ?? []).length === 0 && (plan.byPost.get('post_9') ?? []).length === 0,
-    `(机动 ${(plan.byPost.get('post_7') ?? []).length} 人 / 边境证 ${(plan.byPost.get('post_9') ?? []).length} 人)`,
+    '机动池与边境证合并在 post_9 上（旧 post_7 已废弃）',
+    (plan.byPost.get('post_7') ?? []).length === 0 &&
+      (plan.byPost.get('post_9') ?? []).length === 2,
+    `(旧 post_7 ${(plan.byPost.get('post_7') ?? []).length} 人 / post_9 ${(plan.byPost.get('post_9') ?? []).length} 人)`,
   )
+}
+
+console.log('\n=== 15. 行序基准：11 个行标签（周表 / 归档 xlsx / 导出图三处一致） ===')
+{
+  const EXPECTED = [
+    '值班组长',
+    '101（复印）',
+    '102（受理）',
+    '103（受理）',
+    '104（校对）',
+    '105（扫描）',
+    '106（后台、巡岗）',
+    '填表',
+    '107（边境证）',
+    '拍照',
+    '512 柜台',
+  ]
+
+  const labels = tableRowLabels(data.posts)
+  check('行标签与行序 = 基准 11 行', labels.join('|') === EXPECTED.join('|'), `(${labels.join('、')})`)
+  check('行数 = 11', labels.length === 11, `(${labels.length} 行)`)
+
+  // 归档 xlsx：直接读表头，确认与周表同一套行定义
+  const wb = buildWeekWorkbook(data, '2026-11-30')
+  const aoa = XLSX.utils.sheet_to_json(wb.Sheets['周排班'], { header: 1 }) as string[][]
+  const xlsxLabels = aoa.slice(1, 1 + EXPECTED.length).map((r) => String(r[0]))
+  check(
+    '归档 xlsx 的行标签与周表一致',
+    xlsxLabels.join('|') === EXPECTED.join('|'),
+    `(${xlsxLabels.join('、')})`,
+  )
+  check('归档 xlsx 表头 = 岗位 + 7 天', aoa[0].length === 8, `(${aoa[0].length} 列)`)
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)

@@ -201,13 +201,13 @@ export default function App() {
         />
       )}
       {tab === 'month' && (
-        <MonthBoard data={data} month={month} onMonthChange={setMonth} setData={setData} />
+        <MonthBoard data={data} month={month} onMonthChange={setMonth} />
       )}
       {tab === 'stats' && (
         <>
           <YearStats data={data} />
           <div style={{ height: 14 }} />
-          <LedgerView data={data} setData={setData} month={month} onMonthChange={setMonth} />
+          <LedgerView data={data} setData={guardSetData(data, setData)} month={month} onMonthChange={setMonth} />
         </>
       )}
       {tab === 'settings' && (

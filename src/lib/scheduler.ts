@@ -1,5 +1,5 @@
 import type { AppData, LeaveRecord, Person, Post, TeamId } from '../types'
-import { diffDays, parseISO, startOfWeek, weekIndexOf, weekdayLabel } from './date'
+import { diffDays, parseISO, startOfWeek, weekIndexOf } from './date'
 import { holidayState } from './holidays'
 
 /** 当天排班类型 */
@@ -133,11 +133,6 @@ export function dayState(data: AppData, date: string): DayStateInfo {
   return { working: true, overridden: false, type: 'weekday' }
 }
 
-/** 当天是否按周六/值班编制 */
-export function isDutyDay(data: AppData, date: string): boolean {
-  return dayState(data, date).type === 'duty'
-}
-
 /** 该岗位当天的编制（浮动岗返回上限值，实际位次数看 plan.slotCount） */
 export function capacityOf(post: Post, date: string, data?: AppData): number {
   const type = data ? dayState(data, date).type : parseISO(date).getDay() === 6 ? 'duty' : 'weekday'
@@ -253,11 +248,6 @@ export function ringMembers(data: AppData): Person[] {
 export function ringStandby(data: AppData): Person[] {
   const ids = data.ring?.standby ?? []
   return ids.map((id) => data.people.find((p) => p.id === id)).filter((p): p is Person => !!p)
-}
-
-/** 107 机动岗（leftover）：其他岗排完后，剩余人员全部进此岗 */
-export function flexPostOf(data: AppData): Post | undefined {
-  return leftoverPost(data)
 }
 
 /** 浮动岗（机动）：位次取剩余可用人数 */
@@ -908,99 +898,9 @@ export function checkPersonPost(
   return OK
 }
 
-/** 校验两人当天对调 */
-export function checkSwap(data: AppData, date: string, aId: string, bId: string): CheckResult {
-  if (aId === bId) return OK
-  const a = data.people.find((p) => p.id === aId)
-  const b = data.people.find((p) => p.id === bId)
-  if (!a || !b) return fail('人员不存在', '')
-
-  const plan = planDay(data, date)
-  const postA = plan.byPerson.get(aId)
-  const postB = plan.byPerson.get(bId)
-
-  const leaveB = leaveOf(data, bId, date)
-  if (leaveB) {
-    return fail(`${b.name} 当天${leaveB.type}，不能对调`, '规则：休假期间不排班。')
-  }
-  if (!postA) {
-    return fail(`${a.name} 当天不在岗，无法对调`, '规则：只有当天在岗的两人才能对调。')
-  }
-  if (!postB) {
-    return fail(`${b.name} 当天不在岗，无法对调`, '规则：只有当天在岗的两人才能对调。')
-  }
-
-  const checkA = checkPersonPost(data, aId, postB, date)
-  if (!checkA.ok) return checkA
-  const checkB = checkPersonPost(data, bId, postA, date)
-  if (!checkB.ok) return checkB
-  return OK
-}
-
-/** 校验某人当天移动到某岗位（目标需有空位） */
-export function checkMove(data: AppData, date: string, personId: string, postId: string): CheckResult {
-  const plan = planDay(data, date)
-  const current = plan.byPerson.get(personId)
-  if (current === postId) return OK
-
-  const base = checkPersonPost(data, personId, postId, date)
-  if (!base.ok) return base
-
-  const post = data.posts.find((p) => p.id === postId)
-  if (!post) return fail('岗位不存在', '')
-  const occupants = (plan.byPost.get(postId) ?? []).filter((id) => id !== personId)
-  const limit = plan.slotCount.get(postId) ?? capacityOf(post, date, data)
-  if (occupants.length >= limit) {
-    return fail(
-      `「${post.name}」已满（编制 ${limit} 人），请直接拖到在岗人员身上对调`,
-      '规则：岗位人数不能超编。',
-    )
-  }
-  return OK
-}
-
 /* ------------------------------------------------------------------ *
  * 统计
  * ------------------------------------------------------------------ */
-
-/** 某人在某月的上班天数 */
-export function countWorkDays(data: AppData, personId: string, dates: string[]): number {
-  return dates.reduce((sum, date) => {
-    if (isOnLeave(data, personId, date)) return sum
-    const plan = planDay(data, date)
-    return plan.byPerson.get(personId) ? sum + 1 : sum
-  }, 0)
-}
-
-/** 某人在某月的休息天数：公休 + 表内不在岗登记（含年假） */
-export function countRestDays(data: AppData, personId: string, dates: string[]): number {
-  let rest = 0
-  for (const date of dates) {
-    const plan = planDay(data, date)
-    if (!plan.working) {
-      rest++
-      continue
-    }
-    if (!plan.byPerson.get(personId)) rest++
-  }
-  return rest
-}
-
-/**
- * 某人某月的值班次数（周六 + 法定调休上班日）。
- *
- * 512 柜台人员周六随值班组上岗同样计入 —— 值班 1 天 = 轮休额度 +1。
- */
-export function countDutyDays(data: AppData, personId: string, dates: string[]): number {
-  let count = 0
-  for (const date of dates) {
-    if (dayState(data, date).type !== 'duty') continue
-    if (isOnLeave(data, personId, date)) continue
-    const plan = planDay(data, date)
-    if (plan.byPerson.get(personId)) count++
-  }
-  return count
-}
 
 /** 生成一段时间内每一天的排班 */
 export function planRange(data: AppData, dates: string[]): Map<string, DayPlan> {
@@ -1009,91 +909,3 @@ export function planRange(data: AppData, dates: string[]): Map<string, DayPlan> 
   return map
 }
 
-/* ------------------------------------------------------------------ *
- * 告警
- * ------------------------------------------------------------------ */
-
-export type AlertLevel = 'error' | 'warn' | 'info'
-
-export interface ShiftAlert {
-  level: AlertLevel
-  title: string
-  detail: string
-  date?: string
-}
-
-export interface AlertSummary {
-  alerts: ShiftAlert[]
-  errors: number
-  warnings: number
-}
-
-/** 生成一段时间内的告警 */
-export function buildAlerts(data: AppData, dates: string[]): AlertSummary {
-  const alerts: ShiftAlert[] = []
-  const min = data.settings.minDailyHeadcount
-  let errors = 0
-  let warnings = 0
-
-  for (const date of dates) {
-    const plan = planDay(data, date)
-    if (!plan.working) continue
-
-    if (plan.coreOnDuty < min) {
-      errors++
-      alerts.push({
-        level: 'error',
-        date,
-        title: `${shortDate(date)} ${weekdayLabel(date)} 核心位次 ${plan.coreOnDuty}/${plan.coreCapacity}`,
-        detail: `低于每日最少在岗 ${min} 人，缺 ${min - plan.coreOnDuty} 人（机动顶岗不计入基数）`,
-      })
-    }
-
-    if (plan.leaderVacant) {
-      warnings++
-      const leaderName = manualOrPickedLeaderName(data, date)
-      alerts.push({
-        level: 'warn',
-        date,
-        title: `${shortDate(date)} ${weekdayLabel(date)} 组长位次空缺`,
-        detail: leaderName
-          ? `值班组长${leaderName}当天不在岗，无人顶班`
-          : '当天没有在岗的组长，需指定代理组长',
-      })
-    }
-
-    // 512 柜台缺人：只提示，不计入严重告警（该岗当天无编制则不提示）
-    for (const post of separatePosts(data)) {
-      const limit = capacityOf(post, date, data)
-      if (limit <= 0) continue
-      const count = plan.byPost.get(post.id)?.length ?? 0
-      if (count < limit) {
-        alerts.push({
-          level: 'info',
-          date,
-          title: `${shortDate(date)} ${weekdayLabel(date)} ${post.name} 柜台 ${count} 人`,
-          detail: `${post.name}柜台应 ${limit} 人，缺 ${limit - count} 人（不影响大厅在岗人数）`,
-        })
-      }
-    }
-  }
-
-  return { alerts, errors, warnings }
-}
-
-/** 当天应到的组长名字（即便当天不在岗） */
-export function manualOrPickedLeaderName(data: AppData, date: string): string | null {
-  const manual = data.dayLeaders[date]
-  if (manual) {
-    const person = data.people.find((p) => p.id === manual)
-    return person?.name ?? null
-  }
-  const pool = leaderPool(data)
-  if (pool.length === 0) return null
-  return pool[leaderWeekPhase(data, date)].name
-}
-
-function shortDate(date: string): string {
-  const d = parseISO(date)
-  return `${d.getMonth() + 1}/${d.getDate()}`
-}

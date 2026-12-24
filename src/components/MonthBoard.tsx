@@ -1,5 +1,4 @@
 import { useMemo } from 'react'
-import type { Dispatch, SetStateAction } from 'react'
 import type { AppData, Person } from '../types'
 import { planRange } from '../lib/scheduler'
 import { buildLedger, restBreakdown } from '../lib/leave'
@@ -9,7 +8,6 @@ interface Props {
   data: AppData
   month: string
   onMonthChange: (month: string) => void
-  setData: Dispatch<SetStateAction<AppData>>
 }
 
 interface CellInfo {

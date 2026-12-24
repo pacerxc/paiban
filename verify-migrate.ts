@@ -137,14 +137,14 @@ console.log('\n=== 4. v5 数据迁移：值班组起点、轮转环、周六编�
   check('周六编制回到 8 个位次均摊', out.posts.reduce((s, p) => s + (p.separate ? 0 : p.saturdayCapacity), 0) === 8)
   check('补齐 7 人轮转环', out.ring.members.length === 7, `(${out.ring.members.length})`)
   check(
-    '轮转环 = 真实 11-30 基准搭配',
+    '轮转环 = 当前基准（杨雯、杨娟、林丽雯、汪甜、耿园园、贺夏炎、周娟）',
     out.ring.members.map((id) => nameOf(out, id)).join('、') ===
-      '杨雯、杨娟、汪甜、林丽雯、贺夏炎、耿园园、周娟',
+      '杨雯、杨娟、林丽雯、汪甜、耿园园、贺夏炎、周娟',
     `(${out.ring.members.map((id) => nameOf(out, id)).join('、')})`,
   )
   check(
-    '机动池 = 王玉花、朱婕、陈静静',
-    out.ring.standby.map((id) => nameOf(out, id)).join('、') === '王玉花、朱婕、陈静静',
+    '机动池 = 朱婕、王玉花、陈静静',
+    out.ring.standby.map((id) => nameOf(out, id)).join('、') === '朱婕、王玉花、陈静静',
     `(${out.ring.standby.map((id) => nameOf(out, id)).join('、')})`,
   )
 }
@@ -153,38 +153,38 @@ console.log('\n=== 5. 默认轮转环与推进规则 ===')
 {
   const d = seedData()
   check(
-    '默认轮转环 = 杨雯、杨娟、汪甜、林丽雯、贺夏炎、耿园园、周娟',
+    '默认轮转环 = 杨雯、杨娟、林丽雯、汪甜、耿园园、贺夏炎、周娟',
     d.ring.members.map((id) => nameOf(d, id)).join('、') ===
-      '杨雯、杨娟、汪甜、林丽雯、贺夏炎、耿园园、周娟',
+      '杨雯、杨娟、林丽雯、汪甜、耿园园、贺夏炎、周娟',
     `(${d.ring.members.map((id) => nameOf(d, id)).join('、')})`,
   )
   check('锚点周 = 2026-11-30', d.ring.anchorDate === '2026-11-30', `(${d.ring.anchorDate})`)
 
-  // 往后一周：整体右移一位，101 位由机动池队首补入，填表位的人离环
+  // 往后一周：机动队首补进 101，填表位的人离环回池尾
   const next = ringAt(d, '2026-12-07')
   check(
-    '下周环 = 王玉花、杨雯、杨娟、汪甜、林丽雯、贺夏炎、耿园园',
+    '下周环 = 朱婕、杨雯、杨娟、林丽雯、汪甜、耿园园、贺夏炎',
     next.members.map((id) => nameOf(d, id)).join('、') ===
-      '王玉花、杨雯、杨娟、汪甜、林丽雯、贺夏炎、耿园园',
+      '朱婕、杨雯、杨娟、林丽雯、汪甜、耿园园、贺夏炎',
     `(${next.members.map((id) => nameOf(d, id)).join('、')})`,
   )
   check(
     '周娟离环、回到机动池尾',
-    next.standby.map((id) => nameOf(d, id)).join('、') === '朱婕、陈静静、周娟',
+    next.standby.map((id) => nameOf(d, id)).join('、') === '王玉花、陈静静、周娟',
     `(${next.standby.map((id) => nameOf(d, id)).join('、')})`,
   )
 
   // 往前一周：右移的逆操作
   const prev = ringAt(d, '2026-11-23')
   check(
-    '上周环 = 杨娟、汪甜、林丽雯、贺夏炎、耿园园、周娟、陈静静',
+    '上周环 = 杨娟、林丽雯、汪甜、耿园园、贺夏炎、周娟、陈静静',
     prev.members.map((id) => nameOf(d, id)).join('、') ===
-      '杨娟、汪甜、林丽雯、贺夏炎、耿园园、周娟、陈静静',
+      '杨娟、林丽雯、汪甜、耿园园、贺夏炎、周娟、陈静静',
     `(${prev.members.map((id) => nameOf(d, id)).join('、')})`,
   )
   check(
-    '上周机动池 = 杨雯、王玉花、朱婕',
-    prev.standby.map((id) => nameOf(d, id)).join('、') === '杨雯、王玉花、朱婕',
+    '上周机动池 = 杨雯、朱婕、王玉花',
+    prev.standby.map((id) => nameOf(d, id)).join('、') === '杨雯、朱婕、王玉花',
     `(${prev.standby.map((id) => nameOf(d, id)).join('、')})`,
   )
 }
@@ -248,10 +248,9 @@ console.log('\n=== 8. v5 遗留数据：旧固定岗 / 轮休日 / 起始日 / �
     out.people.filter((p) => p.fixedPostId === 'post_5').map((p) => p.name).join('、') === '颜贞贞',
   )
   check(
-    '轮休日按真实调休还原',
-    out.people.find((p) => p.name === '杨雯')?.restWeekday === 0 &&
-      out.people.find((p) => p.name === '杨娟')?.restWeekday === 3 &&
-      out.people.find((p) => p.name === '林丽雯')?.restWeekday === 4,
+    '轮休日已清空（轮休功能 2026-12-09 用户拍板取消）',
+    out.people.every((p) => p.restWeekday === null || p.restWeekday === undefined),
+    `(${out.people.filter((p) => p.restWeekday !== null && p.restWeekday !== undefined).map((p) => p.name).join('、') || '全员为空'})`,
   )
   check('排班起始日对齐 2026-11-23', out.settings.startDate === '2026-11-23', `(${out.settings.startDate})`)
   check(
@@ -270,23 +269,96 @@ console.log('\n=== 8. v5 遗留数据：旧固定岗 / 轮休日 / 起始日 / �
   const n = monday.byPost.get('post_2')?.length ?? 0
   check('受理不再超编', n <= shouLi.capacity, `(${n} 人 / 编制 ${shouLi.capacity})`)
 
-  // 迁移后仍与真实班表逐格一致
-  const real: Record<string, string[]> = {
-    post_1: ['王玉花'],
-    post_2: ['杨娟', '汪甜'],
-    post_3: ['林丽雯', '贺夏炎'],
-    post_4: ['朱婕'],
+  // 迁移后落在当前基准上（12-09 用户拍板：保持新基准、不再依赖环推导复刻真实 11-30）
+  const baseline: Record<string, string[]> = {
+    post_1: ['杨雯'],
+    post_2: ['杨娟', '林丽雯'],
+    post_3: ['汪甜', '耿园园'],
+    post_4: ['贺夏炎'],
     post_6: ['周娟'],
     post_5: ['颜贞贞'],
   }
   const diffs: string[] = []
-  for (const [postId, expected] of Object.entries(real)) {
+  for (const [postId, expected] of Object.entries(baseline)) {
     const actual = (monday.byPost.get(postId) ?? []).map((id) => nameOf(out, id))
     if (actual.join('、') !== expected.join('、')) {
       diffs.push(`${postId} 期望 ${expected.join('、')} 实际 ${actual.join('、')}`)
     }
   }
-  check('迁移后 11-30 周一与真实班表逐格一致', diffs.length === 0, diffs.join(' | '))
+  check('迁移后 11-30 周一落在当前基准班表上', diffs.length === 0, diffs.join(' | '))
+}
+
+console.log('\n=== 9. 设置改动与岗位增删要能落盘（12-24 验收 S3/S5） ===')
+{
+  // S3-a：0 是合法值，不能被 || 吞回默认值
+  const d0 = seedData()
+  d0.settings.restQuotaDays = 0
+  d0.settings.minDailyHeadcount = 0
+  const out0 = normalize(JSON.parse(JSON.stringify(d0)))
+  check('额度设为 0 能保留', out0.settings.restQuotaDays === 0, `(${out0.settings.restQuotaDays})`)
+  check('最少在岗设为 0 能保留', out0.settings.minDailyHeadcount === 0, `(${out0.settings.minDailyHeadcount})`)
+
+  // S3-b：周六编制是设置页可改项，归一化不能丢掉
+  const d1 = seedData()
+  d1.posts.find((p) => p.id === 'post_1')!.saturdayCapacity = 3
+  const out1 = normalize(JSON.parse(JSON.stringify(d1)))
+  check(
+    '周六编制改动能保留',
+    out1.posts.find((p) => p.id === 'post_1')?.saturdayCapacity === 3,
+    `(${out1.posts.find((p) => p.id === 'post_1')?.saturdayCapacity})`,
+  )
+
+  // S3-c：v6 的数据里删掉的岗位不复活、改过的名字保留
+  const d2 = seedData()
+  d2.posts = d2.posts.filter((p) => p.id !== 'post_5')
+  d2.posts.find((p) => p.id === 'post_4')!.name = '我的巡岗'
+  const out2 = normalize(JSON.parse(JSON.stringify(d2)))
+  check('用户删掉的岗位不复活', !out2.posts.some((p) => p.id === 'post_5'), `(${out2.posts.length} 个岗位)`)
+  check(
+    '用户改过的岗位名保留',
+    out2.posts.find((p) => p.id === 'post_4')?.name === '我的巡岗',
+    `(${out2.posts.find((p) => p.id === 'post_4')?.name})`,
+  )
+
+  // S5：删岗位后，其余岗位的手工排班不能整周丢失
+  const d3 = seedData()
+  const full: Record<string, (string | null)[]> = {}
+  for (const p of d3.posts) full[p.id] = []
+  const ids = d3.people.map((p) => p.id)
+  full['post_1'] = [ids[0]]
+  full['post_2'] = [ids[1], ids[2]]
+  full['post_3'] = [ids[3], ids[4]]
+  full['post_4'] = [ids[5]]
+  full['post_5'] = [ids[6]]
+  full['post_6'] = [ids[7]]
+  full['post_8'] = [ids[8]]
+  full['post_9'] = []
+  d3.dayPlans = { '2026-11-30': full }
+  // 模拟设置页删除 post_5：从 dayPlans 里剔除该键
+  const trimmed: Record<string, Record<string, (string | null)[]>> = {}
+  for (const [date, plan] of Object.entries(d3.dayPlans)) {
+    const entry: Record<string, (string | null)[]> = {}
+    for (const [pid, slots] of Object.entries(plan)) if (pid !== 'post_5') entry[pid] = slots
+    trimmed[date] = entry
+  }
+  d3.dayPlans = trimmed
+  d3.posts = d3.posts.filter((p) => p.id !== 'post_5')
+  const out3 = normalize(JSON.parse(JSON.stringify(d3)))
+  check('删岗位后当天手工排班仍在', !!out3.dayPlans['2026-11-30'])
+  check(
+    '删岗位后其余岗位的槽位保留',
+    out3.dayPlans['2026-11-30']?.['post_1']?.[0] === ids[0],
+    `(${nameOf(out3, out3.dayPlans['2026-11-30']?.['post_1']?.[0] ?? '')})`,
+  )
+
+  // 回归：缺「当前仍在的岗位」的残缺覆盖仍要丢弃
+  const d4 = seedData()
+  const partial: Record<string, (string | null)[]> = {}
+  for (const p of d4.posts) partial[p.id] = []
+  delete partial['post_2']
+  d4.dayPlans = { '2026-11-30': partial }
+  const out4 = normalize(JSON.parse(JSON.stringify(d4)))
+  check('残缺覆盖仍被丢弃（回到自动排班）', !out4.dayPlans['2026-11-30'])
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)

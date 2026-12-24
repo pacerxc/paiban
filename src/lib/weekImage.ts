@@ -1,6 +1,7 @@
 import type { AppData } from '../types'
 import { addDays, parseISO } from './date'
 import { planRange } from './scheduler'
+import { buildTableRows } from './rowOrder'
 
 /**
  * 把一周排班导出成一张黑白图片。
@@ -70,26 +71,6 @@ const CONFIG: Variant = {
   noVertical: false,
 }
 
-const POST_ROWS: Array<{
-  label: string
-  post?: string
-  slot?: number
-  all?: boolean
-  kind?: 'leader'
-}> = [
-  { label: '值班组长', kind: 'leader' },
-  { label: '101（复印）', post: 'post_1', slot: 0 },
-  { label: '102（受理）', post: 'post_2', slot: 0 },
-  { label: '103（受理）', post: 'post_2', slot: 1 },
-  { label: '104（校对）', post: 'post_3', slot: 0 },
-  { label: '105（扫描）', post: 'post_3', slot: 1 },
-  { label: '106（后台）', post: 'post_4', slot: 0 },
-  { label: '填表', post: 'post_6', slot: 0 },
-  { label: '107（巡岗/边境证）', post: 'post_9', all: true },
-  { label: '拍照', post: 'post_5', slot: 0 },
-  { label: '512', post: 'post_8', all: true },
-]
-
 const SANS = (weight: number, size: number) =>
   `${weight} ${size}px "Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif`
 const SERIF = (weight: number, size: number) =>
@@ -108,25 +89,40 @@ function buildRows(data: AppData, weekStart: string, v: Variant) {
     return !!plan && plan.working
   })
 
-  const rows: Row[] = POST_ROWS.map((spec) => ({
+  const specs = buildTableRows(data.posts)
+
+  const leaderCells: Chip[][] = dates.map((date) => {
+    const plan = plans.get(date)
+    if (!plan || !plan.working) return []
+    return plan.leaderId ? [{ name: nameOf(plan.leaderId), star: true }] : []
+  })
+
+  const postRows: Row[] = specs.map((spec) => ({
     label: spec.label,
-    kind: spec.kind === 'leader' ? 'leader' : 'post',
-    multi: spec.all === true,
+    kind: 'post',
+    multi: spec.multi,
     cells: dates.map((date) => {
       const plan = plans.get(date)
       if (!plan || !plan.working) return []
-      if (spec.kind === 'leader') {
-        return plan.leaderId ? [{ name: nameOf(plan.leaderId), star: true }] : []
-      }
-      const raw = (plan.byPost && plan.byPost.get(spec.post!)) || []
-      const list = spec.post === 'post_9' ? raw.slice().reverse() : raw
-      const picked = spec.all ? list : spec.slot != null ? (list[spec.slot] ? [list[spec.slot]] : []) : list
-      return picked.map((id) => ({
-        name: nameOf(id),
-        star: plan.leaderId === id || plan.counterLeaderId === id,
-      }))
+      const raw = (plan.byPost && plan.byPost.get(spec.post.id)) || []
+      // 机动岗（107）人名倒序：与周表 slotsOf 一致
+      const list = spec.post.flexMode === 'leftover' ? raw.slice().reverse() : raw
+      // 当天休假的人不出现在岗位上（与周表渲染层过滤一致，避免幽灵名）
+      const onLeave = plan.onLeavePersonIds || []
+      const picked = spec.slot != null ? (list[spec.slot] ? [list[spec.slot]] : []) : list
+      return picked
+        .filter((id) => !onLeave.includes(id))
+        .map((id) => ({
+          name: nameOf(id),
+          star: plan.leaderId === id || plan.counterLeaderId === id,
+        }))
     }),
   }))
+
+  const rows: Row[] = [
+    { label: '值班组长', kind: 'leader', cells: leaderCells },
+    ...postRows,
+  ]
 
   const adjust: Chip[][] = []
   const annual: Chip[][] = []

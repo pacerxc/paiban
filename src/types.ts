@@ -97,6 +97,11 @@ export interface LeaveRecord {
   note?: string
   /** 若该休假在台账中自动扣减，记录关联的台账条目 id */
   ledgerId?: string
+  /**
+   * 跨天休假按天拆成多条台账时，这些条目 id 全在这里；
+   * ledgerId 仍指向第一条（兼容旧数据与旧代码）。
+   */
+  ledgerIds?: string[]
 }
 
 /** 台账来源：值班自动 +1 / 休假自动 −N / 手动调整 */

@@ -70,17 +70,6 @@ export function holidayState(date: string): HolidayState | null {
   return null
 }
 
-/** 某天所属的节假日名称 */
-export function holidayName(date: string): string | null {
-  for (const range of OFF_RANGES) {
-    if (date >= range.from && date <= range.to) return range.name
-  }
-  for (const item of WORK_DATES) {
-    if (item.date === date) return item.name
-  }
-  return null
-}
-
 /** 内置日历范围内的放假日清单（用于设置页展示） */
 export function holidayList(): HolidayRange[] {
   return OFF_RANGES.map((r) => ({ ...r }))

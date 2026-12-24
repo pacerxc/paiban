@@ -148,13 +148,6 @@ export function expiredQuota(data: AppData, personId: string, month: string): nu
   return Math.max(0, ledgerBalance(data, personId, dates))
 }
 
-/** 某人某月是否休假（含调休/年假等所有类型） */
-export function hasLeaveInMonth(data: AppData, personId: string, month: string): boolean {
-  return data.leaves.some(
-    (l) => l.personId === personId && l.start.slice(0, 7) <= month && l.end.slice(0, 7) >= month,
-  )
-}
-
 /** 某人某月的休息天数明细（用于月休统计口径核对） */
 export function restBreakdown(
   data: AppData,
