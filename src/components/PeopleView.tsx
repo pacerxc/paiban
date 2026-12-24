@@ -33,9 +33,6 @@ type DragSource =
 
 const TEAM_IDS: TeamId[] = ['A', 'B']
 
-/** 每周固定轮休日的候选项（值 0 = 周一 … 4 = 周五） */
-const REST_WEEKDAYS = ['周一', '周二', '周三', '周四', '周五']
-
 function teamName(id: TeamId): string {
   return id === 'A' ? 'A组' : 'B组'
 }
@@ -821,23 +818,6 @@ export default function PeopleView({ data, setData }: Props) {
           </select>
         </td>
         <td>
-          <select
-            className="input"
-            value={person.restWeekday === null || person.restWeekday === undefined ? '' : String(person.restWeekday)}
-            title="每周固定轮休日：当天不上岗，其位次由机动顶上"
-            onChange={(e) =>
-              updatePerson(person.id, { restWeekday: e.target.value === '' ? null : Number(e.target.value) })
-            }
-          >
-            <option value="">不轮休</option>
-            {REST_WEEKDAYS.map((label, index) => (
-              <option key={label} value={index}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </td>
-        <td>
           <button
             className={`btn sm${person.active ? ' on' : ' ghost'}`}
             onClick={() => updatePerson(person.id, { active: !person.active })}
@@ -921,7 +901,6 @@ export default function PeopleView({ data, setData }: Props) {
                   <th style={{ width: 100 }}>值班班组</th>
                   <th style={{ width: 118 }}>组长范围</th>
                   <th style={{ width: 140 }}>固定岗位</th>
-                  <th style={{ width: 104 }}>轮休日</th>
                   <th style={{ width: 92 }}>状态</th>
                   <th style={{ width: 60 }}>操作</th>
                 </tr>
@@ -946,7 +925,6 @@ export default function PeopleView({ data, setData }: Props) {
                   <th style={{ width: 100 }}>值班班组</th>
                   <th style={{ width: 118 }}>组长范围</th>
                   <th style={{ width: 140 }}>固定岗位</th>
-                  <th style={{ width: 104 }}>轮休日</th>
                   <th style={{ width: 92 }}>状态</th>
                   <th style={{ width: 60 }}>操作</th>
                 </tr>

@@ -1,4 +1,5 @@
 import type { AppData } from '../types'
+import { normalize, purgeBeforeStart } from './store'
 
 /**
  * 本地服务（serve.ps1）自动存盘。
@@ -9,6 +10,8 @@ import type { AppData } from '../types'
  */
 
 const SAVED_AT_KEY = 'paiban.savedAt'
+const STORAGE_KEY = 'paiban.data.v6'
+const LEGACY_KEYS = ['paiban.data.v5', 'paiban.data.v4', 'paiban.data.v3', 'paiban.data.v2', 'paiban.data.v1']
 
 interface SyncState {
   ready: boolean
@@ -75,11 +78,20 @@ export function schedulePush(data: AppData): void {
 /**
  * 启动时从本地服务读一次。
  *
- * 只有当服务端比本地新时才覆盖，避免把本机刚改的内容冲掉。
- * 读完把 ready 置为 true，之后的修改才会开始推服务端。
+ * 采用服务端数据的条件（与上一版一致）：
+ * - 本机完全没有本地数据（新电脑 / 换了浏览器），或
+ * - 服务端的保存时间比本机新
+ * 其余情况保留本机数据，随后把本机数据推给服务端。
  */
 export function pull(apply: (data: AppData) => void, fallback: AppData): void {
   const local = readSavedAt()
+  let hadLocal = false
+  try {
+    hadLocal = !!(localStorage.getItem(STORAGE_KEY) || LEGACY_KEYS.some((k) => localStorage.getItem(k)))
+  } catch {
+    hadLocal = false
+  }
+
   fetch('/api/data', { cache: 'no-store' })
     .then((r) => {
       if (!r.ok) throw new Error('no api')
@@ -88,10 +100,11 @@ export function pull(apply: (data: AppData) => void, fallback: AppData): void {
     .then((res: any) => {
       if (res && res.ok && res.data) {
         const remote = Number(res.savedAt || 0) || 0
-        if (!state.has && remote > local) {
+        if (!hadLocal || remote > local) {
           state.has = true
-          apply(res.data as AppData)
+          apply(purgeBeforeStart(normalize(res.data as any)))
           writeSavedAt(remote)
+          return
         }
       }
     })

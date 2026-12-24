@@ -46,8 +46,8 @@ export function uid(prefix: string): string {
 export const SEED_RING_ANCHOR = '2026-11-30'
 /** 轮转起始周：锚点那一周的周一。值班组交替与组长周轮值都以它为相位零点 */
 export const SEED_START_DATE = '2026-11-23'
-const SEED_RING_MEMBERS = ['杨雯', '杨娟', '汪甜', '林丽雯', '贺夏炎', '耿园园', '周娟']
-const SEED_RING_STANDBY = ['王玉花', '朱婕', '陈静静']
+const SEED_RING_MEMBERS = ['杨雯', '杨娟', '林丽雯', '汪甜', '耿园园', '贺夏炎', '周娟']
+const SEED_RING_STANDBY = ['朱婕', '王玉花', '陈静静']
 /** 轮转环的位次数：101 ~ 106 共 6 个 + 填表 1 个 */
 export const RING_SIZE = 7
 
@@ -220,25 +220,7 @@ interface SeedPerson {
   leaderScope?: 'hall' | 'counter'
   fixedPost?: string
   allowedPosts?: string[]
-  /** 每周固定轮休日：0 = 周一 … 4 = 周五 */
-  restWeekday?: number
   note?: string
-}
-
-/**
- * 轮休日按真实班表 2026-11-30 那一周的「调休」行还原：
- * 周一 杨雯、耿园园；周三 颜贞贞、王玉花；周四 杨娟；周五 汪甜、林丽雯。
- *
- * 排班时轮休的人当天不上岗，由机动顶上；与年假、休假叠加时以休假为准。
- */
-const SEED_REST_WEEKDAY: Record<string, number> = {
-  杨雯: 0,
-  耿园园: 0,
-  颜贞贞: 2,
-  王玉花: 2,
-  杨娟: 3,
-  汪甜: 4,
-  林丽雯: 4,
 }
 
 /**
@@ -271,18 +253,17 @@ const SEED_LEAVE_PLAN: Array<{
 const SEED_PEOPLE: SeedPerson[] = [
   { name: '周娟' },
   { name: '朱婕' },
-  { name: '杨娟', canLead: true, leaderScope: 'hall', restWeekday: SEED_REST_WEEKDAY['杨娟'] },
-  { name: '杨雯', restWeekday: SEED_REST_WEEKDAY['杨雯'] },
-  { name: '林丽雯', restWeekday: SEED_REST_WEEKDAY['林丽雯'] },
-  { name: '汪甜', canLead: true, leaderScope: 'hall', restWeekday: SEED_REST_WEEKDAY['汪甜'] },
-  { name: '王玉花', canLead: true, leaderScope: 'hall', restWeekday: SEED_REST_WEEKDAY['王玉花'] },
-  { name: '耿园园', restWeekday: SEED_REST_WEEKDAY['耿园园'] },
+  { name: '杨娟', canLead: true, leaderScope: 'hall' },
+  { name: '杨雯' },
+  { name: '林丽雯' },
+  { name: '汪甜', canLead: true, leaderScope: 'hall' },
+  { name: '王玉花', canLead: true, leaderScope: 'hall' },
+  { name: '耿园园' },
   { name: '贺夏炎' },
   { name: '陈静静' },
   {
     name: '颜贞贞',
     fixedPost: 'post_5',
-    restWeekday: SEED_REST_WEEKDAY['颜贞贞'],
     note: '拍照岗固定岗，缺人时全员可顶',
   },
   { name: '艾丽娜', pool: 'counter', canLead: true, leaderScope: 'counter', note: '512 柜台负责人' },
@@ -320,7 +301,7 @@ export function seedData(): AppData {  const posts: Post[] = SEED_POSTS.map((p, 
       leaderOrder: seed.leaderScope === 'counter' ? 1 : leaderOrderOf(seed.name),
       allowedPostIds: seed.allowedPosts ?? null,
       fixedPostId: seed.fixedPost ?? null,
-      restWeekday: seed.restWeekday ?? null,
+      restWeekday: null,
       active: true,
       note: seed.note,
     }
@@ -880,7 +861,7 @@ function migrateV5toV6(input: Raw): AppData {
  *
  * 这些字段在 v6 不是「随手可改」的自由字段，而是模型的一部分：
  * - 固定岗：只有拍照岗是固定的，其余位次由轮转环决定
- * - 轮休日：按真实班表 11-30 那周的「调休」行还原
+ * - 轮休日：默认关闭（与线上发布版一致）
  * - 组内顺序：= 周六位次顺序（A 组按 12-05 的位次排）
  * - 排班起始日：v6 以 2026-11-23 为相位零点，值班组起点为 B
  *
@@ -891,7 +872,7 @@ function applyV6ModelDefaults(data: AppData): AppData {
   const people = data.people.map((p) => ({
     ...p,
     fixedPostId: p.fixedPostId && V6_FIXED_POST_IDS.has(p.fixedPostId) ? p.fixedPostId : null,
-    restWeekday: SEED_REST_WEEKDAY[p.name] ?? null,
+    restWeekday: null,
     leaderOrder: p.leaderOrder ?? leaderOrderOf(p.name),
   }))
 

@@ -72,6 +72,22 @@ function shortDate(date: string): string {
   return `${d.getMonth() + 1}.${d.getDate()}`
 }
 
+/** Excel 里的固定行序：101、102/103、104/105、106、填表、107、拍照、512 */
+const ROW_RANK: Record<string, number> = {
+  post_1: 1,
+  post_2: 2,
+  post_3: 3,
+  post_4: 4,
+  post_6: 5,
+  post_9: 6,
+  post_5: 7,
+  post_8: 8,
+}
+
+function rowRank(id: string): number {
+  return ROW_RANK[id] ?? 100
+}
+
 export default function Console({ data, weekStart, setData, notify, onArchive, archived }: Props) {
   const dates = useMemo(
     () => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)),
@@ -91,10 +107,11 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
 
   const activeCount = data.people.filter((p) => p.active).length
 
-  /** 行序 = 真实 Excel 第一列：101（复印）…107（边境证）、填表、拍照、512、休息 */
+  /** 行序 = 真实 Excel 第一列：101 → 102/103 → 104/105 → 106 → 填表 → 107 → 拍照 → 512 */
   const rows = useMemo<RowDef[]>(() => {
     const out: RowDef[] = []
     const ordered = [...data.posts.filter((p) => !p.separate), ...data.posts.filter((p) => p.separate)]
+    ordered.sort((a, b) => rowRank(a.id) - rowRank(b.id))
     for (const post of ordered) {
       const counter = post.separate === true
       const labels = post.slotHints ?? []
@@ -112,13 +129,22 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
   function slotsOf(date: string, postId: string, plan: DayPlan): Slots {
     const post = postById.get(postId)
     if (!post) return []
-    const cap = plan.slotCount.get(postId) ?? 0
     const override = data.dayPlans[date]
+    const isLeftover = post.flexMode === 'leftover'
+    const cap = isLeftover
+      ? (override?.[postId]?.length ?? Math.max((plan.byPost.get(postId) ?? []).length + 1, 1))
+      : plan.slotCount.get(postId) ?? 0
     const base: Slots = override
       ? (override[postId] ?? []).slice(0, cap)
       : (plan.byPost.get(postId) ?? []).slice(0, cap)
     const arr: Slots = [...base]
     while (arr.length < cap) arr.push(null)
+    // 机动岗（107）：与上一版一致 —— 人名按倒序显示，末尾留一个「＋」位
+    if (isLeftover) {
+      const names = arr.filter((x): x is string => !!x).reverse()
+      const pads = arr.filter((x) => !x)
+      return [...names, ...pads]
+    }
     return arr
   }
 
@@ -493,7 +519,7 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
     if (!plan.working) {
       return data.people
         .filter((p) => p.active)
-        .map((p) => ({ id: p.id, tag: '放假', kind: 'off' as const }))
+        .map((p) => ({ id: p.id, tag: '休', kind: 'off' as const }))
     }
     const out: Array<{ id: string; tag: string; kind: 'leave' | 'rest' | 'off' }> = []
     for (const id of plan.onLeavePersonIds) {
@@ -501,7 +527,7 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
       const isAdjust = type === '调休' || type === '调休半天' || type === '补休'
       out.push({
         id,
-        tag: type === '调休半天' ? '调休半天' : isAdjust ? '调休' : '休假',
+        tag: type === '调休半天' ? '调休半天' : isAdjust ? '调休' : type || '休假',
         kind: 'leave',
       })
     }
@@ -510,7 +536,7 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
       if (plan.restWeekdayPersonIds.includes(id)) {
         out.push({ id, tag: '调休', kind: 'rest' })
       } else {
-        out.push({ id, tag: '公休', kind: 'off' })
+        out.push({ id, tag: '休', kind: 'off' })
       }
     }
     return out
@@ -607,7 +633,7 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
               thursday.setDate(thursday.getDate() + 3)
               const month = thursday.getMonth() + 1
               const week = Math.floor((thursday.getDate() - 1) / 7) + 1
-              return `${month} 月 第 ${week} 周`
+              return `${month}月 第${week}周`
             })()}
           </h1>
           <div className="rt">
@@ -619,17 +645,9 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
             >
               导出图片
             </button>
-            <button type="button" className="btn" onClick={copyWeekText} title="复制成文本，粘贴到群里">
-              <Icon d={ICON.copy} />
-              复制周文本
-            </button>
             <button type="button" className="btn" onClick={resetWeek} title="清除本周所有手工调整">
               <Icon d={ICON.undo} />
               重置本周
-            </button>
-            <button type="button" className="btn acc" onClick={onArchive} title="本周最终版另存为 Excel 归档">
-              <Icon d={ICON.archive} />
-              {archived ? '重新归档' : '归档本周'}
             </button>
           </div>
         </div>
@@ -666,17 +684,16 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
         <table className="grid">
           <thead>
             <tr>
-              <th style={{ width: 118 }}>岗位</th>
+              <th style={{ width: 150 }}>岗位</th>
               {dates.map((date) => {
                 const plan = plans.get(date)!
-                const low = plan.working && plan.coreOnDuty < data.settings.minDailyHeadcount
                 const cls = !plan.working ? 'off' : plan.type === 'duty' ? 'sat' : ''
                 const counterCount = data.posts
                   .filter((p) => p.separate)
                   .reduce((sum, p) => sum + (plan.byPost.get(p.id)?.length ?? 0), 0)
                 const onDuty = plan.working ? plan.onDuty + counterCount : 0
                 return (
-                  <th key={date} className={`${cls}${low ? ' low' : ''}`}>
+                  <th key={date} className={cls}>
                     <span className="dow">{weekdayLabel(date)}</span>
                     <span className="md">{shortDate(date)}</span>
                     {editingDate === date ? (

@@ -51,7 +51,9 @@ export default function SettingsView({ data, setData, theme, onThemeChange, noti
 
   return (
     <div>
-      <div className="panel" style={{ marginBottom: 14 }}>
+      <PeopleView data={data} setData={setData} />
+
+      <div className="panel" style={{ marginTop: 14 }}>
         <h2>设置</h2>
         <div className="panel-body">
           <div className="grid2">
@@ -104,16 +106,6 @@ export default function SettingsView({ data, setData, theme, onThemeChange, noti
                 <option value="B">B 组</option>
               </select>
             </div>
-            <div className="field">
-              <label>归档文件夹（本地便携版生效，留空 = 程序目录\排班归档）</label>
-              <input
-                className="input"
-                type="text"
-                placeholder="D:\排班归档"
-                value={data.settings.archiveDir ?? ''}
-                onChange={(e) => setSetting('archiveDir', e.target.value || undefined)}
-              />
-            </div>
           </div>
 
           <div className="row" style={{ marginTop: 12 }}>
@@ -147,8 +139,6 @@ export default function SettingsView({ data, setData, theme, onThemeChange, noti
           </div>
         </div>
       </div>
-
-      <PeopleView data={data} setData={setData} />
     </div>
   )
 }

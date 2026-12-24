@@ -43,8 +43,6 @@ export default function App() {
   const [toast, setToast] = useState<Toast | null>(null)
   const [storageError, setStorageError] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
-  /** 切周时若本周未归档，先给出温和提示（不拦截） */
-  const [pendingWeek, setPendingWeek] = useState<string | null>(null)
   const [archiving, setArchiving] = useState(false)
   const pulled = useRef(false)
 
@@ -90,12 +88,6 @@ export default function App() {
   const archived = data.archivedWeeks.includes(weekStart)
 
   function gotoWeek(next: string) {
-    setPendingWeek(null)
-    // 往下周走时，本周还没归档 → 提示确认；提示不拦截
-    if (next > weekStart && !data.archivedWeeks.includes(weekStart)) {
-      setPendingWeek(next)
-      return
-    }
     setWeekStart(next)
   }
 
@@ -137,26 +129,28 @@ export default function App() {
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d={ICON.chart} />
           </svg>
-          排班台
+          纺织厂排班表
         </div>
         <div className="spacer" />
 
-        <div className="stepper">
-          <button
-            type="button"
-            disabled={weekStart <= EARLIEST_WEEK}
-            onClick={() => gotoWeek(shiftWeek(weekStart, -1))}
-            aria-label="上一周"
-          >
-            ‹
-          </button>
-          <span>
-            {weekStart.slice(0, 7)} · {weekStart.slice(8, 10)}—{weekEnd.slice(8, 10)}
-          </span>
-          <button type="button" onClick={() => gotoWeek(shiftWeek(weekStart, 1))} aria-label="下一周">
-            ›
-          </button>
-        </div>
+        {tab === 'board' && (
+          <div className="stepper">
+            <button
+              type="button"
+              disabled={weekStart <= EARLIEST_WEEK}
+              onClick={() => gotoWeek(shiftWeek(weekStart, -1))}
+              aria-label="上一周"
+            >
+              ‹
+            </button>
+            <span>
+              {weekStart} ～ {weekEnd.slice(5)}
+            </span>
+            <button type="button" onClick={() => gotoWeek(shiftWeek(weekStart, 1))} aria-label="下一周">
+              ›
+            </button>
+          </div>
+        )}
 
         {TABS.map((item) => (
           <button
@@ -185,7 +179,7 @@ export default function App() {
           点日期下的<b>状态按钮</b>可以直接改文字（如「元旦」「元旦休息」「元旦值班」）：含「休」「假」按放假算，含「班」按上班算，只写「元旦」这类则只改显示、当天状态不变；
           <b>点一下在岗姓名</b>＝当天调休，点休息行的<b>标签</b>在「调休 → 调休半天 → 休假」之间切换；<b>拖动姓名</b>换岗，
           从休息行<b>拖回岗位</b>＝上班。表格下方的规则校验<b>只提示不拦截</b>。
-          周四「复制周文本」发群；本周最终版点「归档本周」存成 Excel。人员、分组、岗位、颜色在「设置」页。
+          周表右上「导出图片」生成黑白排班图，可直接发群。人员、分组、岗位、颜色在「设置」页。
           修改<b>已经过去</b>的日期需要输入密码。
         </p>
       )}
@@ -193,41 +187,6 @@ export default function App() {
       {storageError && (
         <p className="hint" style={{ color: 'var(--err)', marginBottom: 12 }}>
           浏览器本地存储不可用，本次修改<b>无法保存</b>，请到「设置」页导出 JSON 备份。
-        </p>
-      )}
-
-      {pendingWeek && (
-        <p className="hint" style={{ marginBottom: 12 }}>
-          本周（{weekStart} 起）还没归档，班表是否已最终确认？
-          <button
-            type="button"
-            className="btn sm acc"
-            style={{ marginLeft: 8 }}
-            disabled={archiving}
-            onClick={async () => {
-              const next = pendingWeek
-              if (await archiveWeek(weekStart)) {
-                setWeekStart(next)
-                setPendingWeek(null)
-              }
-            }}
-          >
-            确认归档并继续
-          </button>
-          <button
-            type="button"
-            className="btn sm"
-            style={{ marginLeft: 6 }}
-            onClick={() => {
-              setWeekStart(pendingWeek)
-              setPendingWeek(null)
-            }}
-          >
-            不归档，直接切换
-          </button>
-          <button type="button" className="btn sm ghost" style={{ marginLeft: 6 }} onClick={() => setPendingWeek(null)}>
-            留在本周调整
-          </button>
         </p>
       )}
 
