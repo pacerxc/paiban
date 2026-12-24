@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Dispatch, FormEvent, SetStateAction } from 'react'
 import type { AppData, LeaveRecord, LeaveType, LedgerEntry } from '../types'
 import { countRestDays, leavesInMonth } from '../lib/scheduler'
-import { buildLedger, dutySummary, expiredQuota, ledgerDaysForLeave, SOURCE_LABEL } from '../lib/leave'
+import { buildLedger, dutySummary, ledgerDaysForLeave, SOURCE_LABEL } from '../lib/leave'
 import { currentMonth, diffDays, monthDates, shiftMonth, toISO } from '../lib/date'
 import { uid } from '../lib/store'
 
@@ -173,15 +173,6 @@ export default function LedgerView({ data, setData, month, onMonthChange }: Prop
     [people, data, dates],
   )
 
-  /** 本月还有额度未休掉的人数 */
-  const unusedCount = balanceStats.filter((b) => b.summary.balance > 0).length
-
-  /** 上月额度未用完（已清零）的人数 */
-  const expiredCount = useMemo(
-    () => people.filter((person) => expiredQuota(data, person.id, month) > 0).length,
-    [people, data, month],
-  )
-
   function submitLeave(e: FormEvent) {
     e.preventDefault()
     if (!personId) {
@@ -312,9 +303,6 @@ export default function LedgerView({ data, setData, month, onMonthChange }: Prop
                 <PlusIcon />
                 登记休假
               </button>
-              <span className="note" style={{ marginTop: 0 }}>
-                调休、补休会自动在台账里扣减同等天数；年假、病假等不占用调休额度。
-              </span>
             </div>
           </form>
 
@@ -399,12 +387,6 @@ export default function LedgerView({ data, setData, month, onMonthChange }: Prop
                   </tbody>
                 </table>
               )}
-              <div className="note">
-                周六与法定假日值班 1 天记 +1，登记调休 / 补休 1 天记 −N。额度必须当月休完，
-                月末未用完自动清零、不结转下月。
-                {unusedCount > 0 && ` 本月还有 ${unusedCount} 人有额度未休掉。`}
-                {expiredCount > 0 && ` 上月有 ${expiredCount} 人额度未用完已清零。`}
-              </div>
             </div>
           </div>
         </div>
@@ -468,9 +450,6 @@ export default function LedgerView({ data, setData, month, onMonthChange }: Prop
               </tbody>
             </table>
           )}
-          <p className="note">
-            值班流水由排班实时推导，周六上岗一人记 +1；登记调休记 −N。余额为负说明欠休，需要安排补休。
-          </p>
         </div>
       </div>
 
@@ -519,9 +498,6 @@ export default function LedgerView({ data, setData, month, onMonthChange }: Prop
               })}
             </div>
           )}
-          <p className="note">
-            月休 = 周日公休 + 表内不在岗登记（含年假），只作提示不影响排班；竖线是目标值，低于目标标红。
-          </p>
         </div>
       </div>
 

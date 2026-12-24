@@ -116,13 +116,10 @@ export default function MonthBoard({ data, month, onMonthChange }: Props) {
           <button className="btn sm ghost" onClick={() => onMonthChange(currentMonth())}>
             回到本月
           </button>
-          <span className="note" style={{ marginTop: 0 }}>
-            月休 = 周日公休 + 表内不在岗登记（含年假），只提示不影响排班
-          </span>
         </div>
 
         {people.length === 0 ? (
-          <div className="empty">还没有人员，先到「人员」页录入名单。</div>
+          <div className="empty">还没有人员，先到「设置」页录入名单。</div>
         ) : (
           <table className="month">
             <thead>
@@ -176,24 +173,14 @@ export default function MonthBoard({ data, month, onMonthChange }: Props) {
                     })}
                     <td
                       className={`sum${low ? ' low' : ''}`}
-                      title={`周日公休 ${breakdown.sunday} 天 · 轮空 ${breakdown.offDuty} 天 · 休假 ${breakdown.leave} 天`}
+                      title={`周日公休 ${breakdown.sunday} 天 · 未排 ${breakdown.offDuty} 天 · 休假 ${breakdown.leave} 天`}
                     >
                       {isCounter ? (
-                        <>
-                          <div>{rest} 天</div>
-                          <div className="note" style={{ marginTop: 0 }}>
-                            512 柜台不计目标
-                          </div>
-                        </>
+                        <div>{rest} 天</div>
                       ) : (
-                        <>
-                          <div>
-                            已休 {rest} / {quota}
-                          </div>
-                          <div className="note" style={{ marginTop: 0 }}>
-                            差额 {diff > 0 ? `+${diff}` : diff}
-                          </div>
-                        </>
+                        <div>
+                          已休 {rest} / {quota}
+                        </div>
                       )}
                       {balance < 0 ? (
                         <span className="chip err" style={{ marginLeft: 4 }}>
@@ -208,10 +195,6 @@ export default function MonthBoard({ data, month, onMonthChange }: Props) {
           </table>
         )}
 
-        <p className="note">
-          在岗显示岗位组名；「假」为登记休假，「休」为轮空，「放假」为公休。带 ★ 的是组长池成员，
-          值班组长按天轮值。
-        </p>
       </div>
     </div>
   )

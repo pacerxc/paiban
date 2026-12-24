@@ -163,6 +163,7 @@ export function personMonthStats(data: AppData, month: string): PersonMonthStat[
         const type = plan.leaveTypeByPerson.get(person.id) ?? '其他'
         if (type === '补休') makeUpDays++
         else if (type === '调休') adjustDays++
+        else if (type === '调休半天') adjustDays += 0.5
         else otherLeaveDays++
         continue
       }

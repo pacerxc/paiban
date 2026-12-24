@@ -1598,6 +1598,74 @@ table.month td.sum.low {
   margin-bottom: 8px;
 }
 
+/* --------------------------------------------------- 单栏大表 / 两态 */
+
+.console.single {
+  display: block;
+}
+
+.console.single .pc {
+  font-size: 14px;
+  padding: 3px 9px;
+}
+
+table.grid thead th .daystate {
+  display: inline-block;
+  margin: 3px 0 1px;
+  padding: 1px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 20px;
+  background: transparent;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.5;
+}
+
+table.grid thead th .daystate.off {
+  color: #c4c8cd;
+  border-style: dashed;
+}
+
+table.grid thead th .daystate:hover {
+  border-color: #fff;
+}
+
+td.restcell {
+  vertical-align: top;
+}
+
+.row-rest .posthd {
+  background: color-mix(in srgb, var(--card) 94%, var(--slate) 6%);
+}
+
+.pc .leave-tag {
+  font-size: 9.5px;
+  font-weight: 500;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.pc .leave-tag.t-adjust {
+  background: var(--line-2);
+  color: var(--ink-2);
+}
+
+.pc .leave-tag.t-leave {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+}
+
+.pc .leave-tag.t-off {
+  background: transparent;
+  color: var(--ink-3);
+  cursor: default;
+}
+
 /* ----------------------------------------------------------- 打印 */
 
 @media print {

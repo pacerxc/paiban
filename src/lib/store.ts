@@ -9,15 +9,15 @@ import type {
   Team,
   TeamId,
 } from '../types'
-import { startOfWeek, toISO } from './date'
+import { EARLIEST_WEEK, startOfWeek, toISO } from './date'
 import { planDay, capacityOf } from './scheduler'
 
 const STORAGE_KEY = 'paiban.data.v6'
 /** 历史版本 key，读取时按顺序尝试迁移 */
 const LEGACY_KEYS = ['paiban.data.v5', 'paiban.data.v4', 'paiban.data.v3', 'paiban.data.v2', 'paiban.data.v1']
 
-/** v5 的岗位 id：一份手工覆盖至少要包含这些岗位才算完整 */
-const REQUIRED_POST_IDS = ['post_1', 'post_2', 'post_3', 'post_4', 'post_5', 'post_6', 'post_7', 'post_8']
+/** 一份手工覆盖至少要包含这些岗位才算完整 */
+const REQUIRED_POST_IDS = ['post_1', 'post_2', 'post_3', 'post_4', 'post_5', 'post_6', 'post_8', 'post_9']
 
 export const POST_COLORS = [
   '#0e7c66',
@@ -110,11 +110,11 @@ export function normalizeRing(source: RingState | undefined, people: Person[]): 
 }
 
 /**
- * 9 个岗位：
- * - 工作日（周一~周五）：复印1 受理2 校对2 扫描1 填表1 拍照1，另有机动（顶班待命）、
- *   边境证（机动有余力时做）各 0~1，以及 512 柜台 4 人（独立岗）
- * - 周六 / 法定调休上班日：8 个核心位次均摊（复印1 受理2 校对2 扫描1 填表1 拍照1），
- *   无机动、无边境证、无 512
+ * 8 个岗位（行序 = 真实 Excel 第一列）：
+ * - 工作日（周一~周五）：101（复印）1、102/103（受理）2、104（校对）/105（扫描）2、
+ *   106（后台巡岗）1、填表1、拍照1；107（边境证）= 机动岗，其他岗排完后剩余人员全部进此行；
+ *   512 柜台人数不限（独立岗）
+ * - 周六 / 法定调休上班日：8 个核心位次均摊，无机动、无 512
  */
 export const SEED_POSTS: Array<{
   id: string
@@ -153,40 +153,34 @@ export const SEED_POSTS: Array<{
     saturdayCapacity: 2,
     ringSlot: true,
     hint: '104 / 105',
-    slotHints: ['104（校对）', '105（副校对）'],
+    slotHints: ['104（校对）', '105（扫描）'],
   },
   {
     id: 'post_4',
-    name: '扫描',
+    name: '后台巡岗',
     capacity: 1,
     saturdayCapacity: 1,
     ringSlot: true,
     hint: '106',
-    slotHints: ['106（扫描）'],
+    slotHints: ['106（后台、巡岗）'],
+  },
+  {
+    id: 'post_9',
+    name: '机动',
+    /** 0 表示人数不限：其他岗排完后，剩余人员全部进 107 机动 */
+    capacity: 0,
+    saturdayCapacity: 0,
+    optional: true,
+    flexMode: 'leftover',
+    hint: '107（边境证）',
   },
   { id: 'post_6', name: '填表', capacity: 1, saturdayCapacity: 1, ringSlot: true, hint: '填表', slotHints: ['填表'] },
   { id: 'post_5', name: '照相', capacity: 1, saturdayCapacity: 1, hint: '拍照', slotHints: ['拍照'] },
   {
-    id: 'post_7',
-    name: '机动',
-    capacity: 3,
-    saturdayCapacity: 0,
-    flexMode: 'leftover',
-    hint: '816',
-  },
-  {
-    id: 'post_9',
-    name: '边境证',
-    capacity: 1,
-    saturdayCapacity: 0,
-    optional: true,
-    flexMode: 'available',
-    hint: '107',
-  },
-  {
     id: 'post_8',
     name: '512',
-    capacity: 4,
+    /** 0 表示人数不限（512 柜台与大厅不在同一个排班维度，不设固定编制） */
+    capacity: 0,
     saturdayCapacity: 0,
     separate: true,
     flexMode: 'available',
@@ -364,10 +358,12 @@ export function seedData(): AppData {  const posts: Post[] = SEED_POSTS.map((p, 
     teams,
     ring: defaultRing(people),
     days: {},
+    dayLabels: {},
     dayPlans: {},
     dayLeaders: {},
     leaves,
     ledger: [],
+    archivedWeeks: [],
   }
 }
 
@@ -379,10 +375,12 @@ export function blankData(current: AppData): AppData {
     teams: current.teams.map((t) => ({ ...t, memberIds: [] })),
     ring: { anchorDate: current.ring?.anchorDate ?? SEED_RING_ANCHOR, members: [], standby: [] },
     days: {},
+    dayLabels: {},
     dayPlans: {},
     dayLeaders: {},
     leaves: [],
     ledger: [],
+    archivedWeeks: [],
   }
 }
 
@@ -423,6 +421,8 @@ function normalizePosts(source: Raw, fallback: Post[]): Post[] {
     const extras: Post[] = []
     for (const [i, raw] of (source.posts as Raw[]).entries()) {
       const id = String(raw.id ?? '')
+      // 旧「机动」岗（post_7）已并入 107 机动（post_9），不再保留
+      if (id === 'post_7') continue
       const base = byId.get(id)
       if (!base) {
         extras.push({
@@ -443,6 +443,30 @@ function normalizePosts(source: Raw, fallback: Post[]): Post[] {
       if (raw.flexMode === 'leftover' || raw.flexMode === 'available') base.flexMode = raw.flexMode
     }
     result.push(...extras)
+  }
+  // 模型口径字段（同 ringSlot）：106 = 后台巡岗、107 = 机动（leftover，人数不限），
+  // 旧数据里的「扫描」「边境证」名称与编制一律以模型为准
+  for (const post of result) {
+    if (post.id === 'post_4') {
+      post.name = '后台巡岗'
+      post.hint = '106'
+      post.slotHints = ['106（后台、巡岗）']
+      post.ringSlot = true
+      post.capacity = 1
+      post.saturdayCapacity = 1
+      post.flexMode = undefined
+      post.optional = undefined
+    }
+    if (post.id === 'post_9') {
+      post.name = '机动'
+      post.hint = '107（边境证）'
+      post.slotHints = undefined
+      post.flexMode = 'leftover'
+      post.capacity = 0
+      post.saturdayCapacity = 0
+      post.optional = true
+    }
+    if (post.id === 'post_3') post.slotHints = ['104（校对）', '105（扫描）']
   }
   return result
 }
@@ -485,16 +509,30 @@ export function normalize(input: Raw): AppData {
           entry[postId] = slots.map((id) => (id === null || id === undefined ? null : String(id)))
         }
       }
+      // 旧「机动」岗（post_7）的人并入 107 机动（post_9）
+      if (entry.post_7) {
+        entry.post_9 = [...(entry.post_9 ?? []), ...entry.post_7]
+        delete entry.post_7
+      }
       const complete = REQUIRED_POST_IDS.every((id) => id in entry)
       if (!complete) continue
       for (const id of requiredPostIds) if (!(id in entry)) entry[id] = []
       // 旧覆盖的位次数可能超过新编制（周六编制改成了 8 个位次均摊），
       // 截断到该岗允许的上限，剩下的空位由规则校验提示补人。
+      // limit <= 0 表示该岗人数不限（如 512 柜台），跳过截断。
       for (const post of posts) {
         const limit = Math.max(post.capacity, post.saturdayCapacity)
-        if (entry[post.id].length > limit) entry[post.id] = entry[post.id].slice(0, limit)
+        if (limit > 0 && entry[post.id].length > limit)
+          entry[post.id] = entry[post.id].slice(0, limit)
       }
       dayPlans[date] = entry
+    }
+  }
+
+  const dayLabels: Record<string, string> = {}
+  if (source.dayLabels && typeof source.dayLabels === 'object') {
+    for (const [date, label] of Object.entries(source.dayLabels as Record<string, unknown>)) {
+      if (typeof label === 'string' && label.trim()) dayLabels[date] = label.trim()
     }
   }
 
@@ -546,16 +584,21 @@ export function normalize(input: Raw): AppData {
       minDailyHeadcount:
         Number(source.settings?.minDailyHeadcount ?? seed.settings.minDailyHeadcount) || 8,
       firstTeam: source.settings?.firstTeam === 'B' ? 'B' : 'A',
+      archiveDir: source.settings?.archiveDir ? String(source.settings.archiveDir) : undefined,
     },
     people,
     posts,
     teams,
     ring,
     days,
+    dayLabels,
     dayPlans,
     dayLeaders,
     leaves,
     ledger,
+    archivedWeeks: Array.isArray(source.archivedWeeks)
+      ? source.archivedWeeks.map(String)
+      : [],
   }
 }
 
@@ -573,7 +616,8 @@ const LEGACY_POST_MAP: Record<string, string> = {
   拍照: 'post_5',
   照相: 'post_5',
   填表: 'post_6',
-  机动: 'post_7',
+  机动: 'post_9',
+  边境证: 'post_9',
   '512': 'post_8',
 }
 
@@ -725,7 +769,7 @@ function migrateV3toV4(input: Raw): AppData {
     post_3: 'post_3', // 校对扫描 -> 校对
     post_4: 'post_5', // 照相
     post_5: 'post_6', // 填表
-    post_6: 'post_7', // 机动
+    post_6: 'post_9', // 机动（已并入 107 机动）
   }
   const mapPostId = (rawId: string): string => {
     if (POST_ID_MAP[rawId]) return POST_ID_MAP[rawId]
@@ -795,10 +839,12 @@ function migrateV3toV4(input: Raw): AppData {
             ),
           ) as Record<string, DayState>)
         : {},
+    dayLabels: {},
     dayPlans: {},
     dayLeaders: {},
     leaves: Array.isArray(source.leaves) ? source.leaves : [],
     ledger: Array.isArray(source.ledger) ? source.ledger : [],
+    archivedWeeks: [],
   }
 
   // v3 的手工覆盖一律丢弃。
@@ -908,7 +954,37 @@ export function migrate(raw: Raw): AppData {
   return applyV6ModelDefaults(migrated)
 }
 
+/**
+ * 清掉可见起点（2026-11-30）之前的按日期数据。
+ *
+ * 起点之前的排班已经不再展示、也不能翻回去，留着只会让统计数据对不上，
+ * 所以在读取时统一净化一次，并回写本地存储。
+ */
+export function purgeBeforeStart(data: AppData): AppData {
+  const limit = EARLIEST_WEEK
+  const pick = (o: Record<string, unknown>): Record<string, any> => {
+    const out: Record<string, any> = {}
+    for (const k of Object.keys(o || {})) if (k >= limit) out[k] = o[k]
+    return out
+  }
+  return {
+    ...data,
+    days: pick(data.days),
+    dayLabels: pick(data.dayLabels),
+    dayPlans: pick(data.dayPlans),
+    dayLeaders: pick(data.dayLeaders),
+    leaves: (data.leaves || [])
+      .filter((l) => l && !(l.end < limit))
+      .map((l) => (l.start < limit ? { ...l, start: limit } : l)),
+    ledger: (data.ledger || []).filter((e) => e && !(e.date < limit)),
+  }
+}
+
 export function loadData(): AppData {
+  return purgeBeforeStart(loadDataRaw())
+}
+
+function loadDataRaw(): AppData {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) return normalize(JSON.parse(raw))

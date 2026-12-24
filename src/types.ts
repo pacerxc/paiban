@@ -85,7 +85,8 @@ export interface RingState {
   standby: string[]
 }
 
-export type LeaveType = '调休' | '补休' | '年假' | '病假' | '事假' | '其他'
+/** 调休半天：只影响统计与台账（计 0.5 天），不影响当天排班 */
+export type LeaveType = '调休' | '调休半天' | '补休' | '年假' | '病假' | '事假' | '其他'
 
 export interface LeaveRecord {
   id: string
@@ -128,6 +129,8 @@ export interface AppData {
     minDailyHeadcount: number
     /** 第一个周六值班组：A / B，之后隔周交替 */
     firstTeam: TeamId
+    /** 归档文件夹（本地便携版生效）：缺省 = 程序目录\排班归档，按月建子文件夹 */
+    archiveDir?: string
   }
   people: Person[]
   posts: Post[]
@@ -136,10 +139,18 @@ export interface AppData {
   ring: RingState
   /** 节假日等单日状态覆盖：日期 -> 上班 / 放假 */
   days: Record<string, DayState>
+  /**
+   * 日期状态的自定义文字：日期 -> 文字（如「元旦休息」「元旦值班」）。
+   * 有值时表头显示这段文字，并按文字决定当天是否上班：
+   * 含「休」「假」→ 放假；否则 → 上班（周末/法定假日即为值班）。
+   */
+  dayLabels: Record<string, string>
   /** 逐日岗位安排覆盖：日期 -> 岗位id -> 位次槽位（人员id 或 null 表示空缺） */
   dayPlans: Record<string, Record<string, (string | null)[]>>
   /** 逐日值班组长（大厅）：日期 -> 人员id；缺省时按组长池轮值 */
   dayLeaders: Record<string, string>
   leaves: LeaveRecord[]
   ledger: LedgerEntry[]
+  /** 已归档的周（周一日期）：归档 = 本周最终版另存 xlsx，不锁数据 */
+  archivedWeeks: string[]
 }

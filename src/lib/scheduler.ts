@@ -117,7 +117,13 @@ export function leavesInMonth(data: AppData, month: string): LeaveRecord[] {
 export function dayState(data: AppData, date: string): DayStateInfo {
   const override = data.days[date]
   if (override === 'off') return { working: false, overridden: true, type: 'off' }
-  if (override === 'work') return { working: true, overridden: true, type: 'weekday' }
+  if (override === 'work') {
+    // 手动改为上班：工作日按轮转环；周末 / 节假日改上班的按 A/B 值班组
+    const holiday = holidayState(date)
+    const day = parseISO(date).getDay()
+    const duty = day === 0 || day === 6 || holiday !== null
+    return { working: true, overridden: true, type: duty ? 'duty' : 'weekday' }
+  }
   const holiday = holidayState(date)
   if (holiday === 'off') return { working: false, overridden: true, type: 'off' }
   if (holiday === 'work') return { working: true, overridden: true, type: 'duty' }
@@ -249,9 +255,9 @@ export function ringStandby(data: AppData): Person[] {
   return ids.map((id) => data.people.find((p) => p.id === id)).filter((p): p is Person => !!p)
 }
 
-/** 边境证（107）岗位 */
-export function borderPost(data: AppData): Post | undefined {
-  return data.posts.find((p) => p.optional && !p.separate)
+/** 107 机动岗（leftover）：其他岗排完后，剩余人员全部进此岗 */
+export function flexPostOf(data: AppData): Post | undefined {
+  return leftoverPost(data)
 }
 
 /** 浮动岗（机动）：位次取剩余可用人数 */
@@ -362,10 +368,10 @@ export function restWeekdayIds(data: AppData, date: string): Set<string> {
   return set
 }
 
-/** 把某人放进某个岗位的第一个空位 */
+/** 把某人放进某个岗位的第一个空位；limit <= 0 表示不限人数 */
 function place(ctx: Ctx, personId: string, postId: string, limit: number): boolean {
   const owners = ctx.slotOwner.get(postId) ?? []
-  if (owners.length >= limit) return false
+  if (limit > 0 && owners.length >= limit) return false
   owners.push(personId)
   ctx.slotOwner.set(postId, owners)
   ctx.byPerson.set(personId, postId)
@@ -537,10 +543,7 @@ function planWeekday(data: AppData, date: string, ctx: Ctx): void {
     pool.push(person.id)
   }
 
-  // 5) 边境证（107）：机动有余力时由机动里第一位顶上；用户也可以在班表上拖拽对调
-  const border = borderPost(data)
-
-  // 6) 顶岗：环位次的空位在前，固定岗缺岗在后，机动池按顺序出人
+  // 5) 顶岗：环位次的空位在前，固定岗缺岗在后，机动池按顺序出人
   const vacancies: Array<{ postId: string; index: number }> = []
   for (let i = 0; i < slotOwner.length; i++) {
     if (!slotOwner[i]) vacancies.push({ postId: slots[i], index: i })
@@ -589,17 +592,7 @@ function planWeekday(data: AppData, date: string, ctx: Ctx): void {
     ctx.slotOwner.set(post.id, owners)
   }
 
-  // 7) 边境证：机动里第一位有余力的人顶上
-  if (border) {
-    for (const id of pool) {
-      if (ctx.offSet.has(id)) continue
-      if (ctx.byPerson.get(id)) continue
-      place(ctx, id, border.id, border.capacity)
-      break
-    }
-  }
-
-  // 8) 机动：池里剩下的人待命（对应真实班表的「816 顶班待命」行）
+  // 6) 107 机动：池里剩下的人全部进机动岗（算上班，不再有「轮空」）
   const floatPost = leftoverPost(data)
   if (floatPost) {
     for (const id of pool) {

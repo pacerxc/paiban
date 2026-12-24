@@ -1,30 +1,25 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppData } from './types'
 import { loadData, saveData } from './lib/store'
-import { currentMonth, startOfWeek, toISO } from './lib/date'
+import { EARLIEST_WEEK, addDays, currentMonth, shiftWeek, startOfWeek, toISO } from './lib/date'
+import { buildWeekWorkbook, saveArchive } from './lib/excel'
+import { guardSetData, paintLocked } from './lib/pastEdit'
+import { pull, schedulePush } from './lib/serverSync'
+import { installFit, scheduleFit } from './lib/fitWeek'
 import Console from './components/Console'
 import MonthBoard from './components/MonthBoard'
-import PeopleView from './components/PeopleView'
+import YearStats from './components/YearStats'
 import LedgerView from './components/LedgerView'
-import StatsView from './components/StatsView'
-import ExportView from './components/ExportView'
+import SettingsView from './components/SettingsView'
 
-type Theme = 'warm' | 'ocean' | 'dark'
-type TabId = 'board' | 'month' | 'people' | 'ledger' | 'stats' | 'export'
+export type Theme = 'warm' | 'ocean' | 'dark'
+type TabId = 'board' | 'month' | 'stats' | 'settings'
 
 const TABS: Array<{ id: TabId; label: string }> = [
-  { id: 'board', label: '班表' },
+  { id: 'board', label: '周表' },
   { id: 'month', label: '月表' },
-  { id: 'people', label: '人员' },
-  { id: 'ledger', label: '台账' },
   { id: 'stats', label: '统计' },
-  { id: 'export', label: '导出' },
-]
-
-const THEMES: Array<{ id: Theme; label: string }> = [
-  { id: 'warm', label: '暖纸' },
-  { id: 'ocean', label: '碧海' },
-  { id: 'dark', label: '暗夜' },
+  { id: 'settings', label: '设置' },
 ]
 
 interface Toast {
@@ -35,8 +30,6 @@ interface Toast {
 
 const ICON = {
   chart: 'M3 3v18h18M19 9l-5 5-4-4-3 3',
-  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
-  download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
 }
 
 export default function App() {
@@ -49,6 +42,11 @@ export default function App() {
   )
   const [toast, setToast] = useState<Toast | null>(null)
   const [storageError, setStorageError] = useState(false)
+  const [showHelp, setShowHelp] = useState(false)
+  /** 切周时若本周未归档，先给出温和提示（不拦截） */
+  const [pendingWeek, setPendingWeek] = useState<string | null>(null)
+  const [archiving, setArchiving] = useState(false)
+  const pulled = useRef(false)
 
   useEffect(() => {
     try {
@@ -57,7 +55,26 @@ export default function App() {
     } catch {
       setStorageError(true)
     }
+    schedulePush(data)
   }, [data])
+
+  // 便携版：启动时从本地服务读一次（服务端更新才覆盖），并给过去的日期打上锁标记
+  useEffect(() => {
+    if (pulled.current) return
+    pulled.current = true
+    pull((remote) => setData(remote), data)
+    paintLocked()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    paintLocked()
+    scheduleFit()
+  })
+
+  useEffect(() => {
+    installFit()
+  }, [])
 
   useEffect(() => {
     document.body.dataset.theme = theme
@@ -66,10 +83,52 @@ export default function App() {
 
   const notify = useCallback((kind: Toast['kind'], title: string, detail?: string) => {
     setToast({ kind, title, detail })
-    window.setTimeout(() => setToast((prev) => (prev?.title === title ? null : prev)), 2600)
+    window.setTimeout(() => setToast((prev) => (prev?.title === title ? null : prev)), 3200)
   }, [])
 
-  const weekEnd = shiftWeek(weekStart, 1)
+  const weekEnd = addDays(weekStart, 6)
+  const archived = data.archivedWeeks.includes(weekStart)
+
+  function gotoWeek(next: string) {
+    setPendingWeek(null)
+    // 往下周走时，本周还没归档 → 提示确认；提示不拦截
+    if (next > weekStart && !data.archivedWeeks.includes(weekStart)) {
+      setPendingWeek(next)
+      return
+    }
+    setWeekStart(next)
+  }
+
+  /** 归档 = 本周最终版另存 xlsx（按月建子文件夹），不锁系统内数据 */
+  async function archiveWeek(target: string): Promise<boolean> {
+    if (archiving) return false
+    setArchiving(true)
+    try {
+      const wb = buildWeekWorkbook(data, target)
+      const result = await saveArchive(wb, target, data.settings.archiveDir)
+      if (result.mode === 'error') {
+        notify('err', '归档失败', result.message)
+        return false
+      }
+      setData((prev) => ({
+        ...prev,
+        archivedWeeks: [...new Set([...prev.archivedWeeks, target])],
+      }))
+      notify(
+        'ok',
+        `${target} 周已归档`,
+        result.mode === 'server'
+          ? `已保存到 ${result.path}`
+          : '已下载 xlsx（在线版请手动放入归档文件夹）',
+      )
+      return true
+    } catch (err) {
+      notify('err', '归档失败', err instanceof Error ? err.message : '')
+      return false
+    } finally {
+      setArchiving(false)
+    }
+  }
 
   return (
     <div>
@@ -79,31 +138,27 @@ export default function App() {
             <path d={ICON.chart} />
           </svg>
           排班台
-          <span className="tag">方案 C · 三栏控制台</span>
         </div>
         <div className="spacer" />
 
-        <label className="search">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="11" cy="11" r="8" />
-            <path d={ICON.search} />
-          </svg>
-          <input placeholder="搜索姓名 / 岗位" />
-        </label>
-
         <div className="stepper">
-          <button type="button" onClick={() => setWeekStart(shiftWeek(weekStart, -1))} aria-label="上一周">
+          <button
+            type="button"
+            disabled={weekStart <= EARLIEST_WEEK}
+            onClick={() => gotoWeek(shiftWeek(weekStart, -1))}
+            aria-label="上一周"
+          >
             ‹
           </button>
           <span>
             {weekStart.slice(0, 7)} · {weekStart.slice(8, 10)}—{weekEnd.slice(8, 10)}
           </span>
-          <button type="button" onClick={() => setWeekStart(shiftWeek(weekStart, 1))} aria-label="下一周">
+          <button type="button" onClick={() => gotoWeek(shiftWeek(weekStart, 1))} aria-label="下一周">
             ›
           </button>
         </div>
 
-        {TABS.filter((item) => item.id !== 'export').map((item) => (
+        {TABS.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -116,41 +171,63 @@ export default function App() {
 
         <button
           type="button"
-          className={`btn${tab === 'export' ? ' on' : ' acc'}`}
-          onClick={() => setTab('export')}
-          title="导出岗位表 / 人员月表"
+          className="btn sm"
+          onClick={() => setShowHelp((v) => !v)}
+          title="操作说明"
+          aria-label="操作说明"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d={ICON.download} />
-          </svg>
-          导出
+          ?
         </button>
-
-        <div className="row" style={{ gap: 4 }}>
-          {THEMES.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`btn sm${theme === item.id ? ' on' : ''}`}
-              onClick={() => setTheme(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
       </header>
 
-      <p className="hint">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20" />
-        </svg>
-        拖动<b>班表里的姓名</b>可换岗；从左栏<b>人员树</b>拖人进格子＝安排上班；拖到下方<b>不在岗</b>＝当天休息。带{' '}
-        <b>★</b> 的是值班组长。表格下方会实时列出<b>违反的规则</b>，照着改完再点<b>锁定本周</b>保存。
-      </p>
+      {showHelp && (
+        <p className="hint">
+          点日期下的<b>状态按钮</b>可以直接改文字（如「元旦」「元旦休息」「元旦值班」）：含「休」「假」按放假算，含「班」按上班算，只写「元旦」这类则只改显示、当天状态不变；
+          <b>点一下在岗姓名</b>＝当天调休，点休息行的<b>标签</b>在「调休 → 调休半天 → 休假」之间切换；<b>拖动姓名</b>换岗，
+          从休息行<b>拖回岗位</b>＝上班。表格下方的规则校验<b>只提示不拦截</b>。
+          周四「复制周文本」发群；本周最终版点「归档本周」存成 Excel。人员、分组、岗位、颜色在「设置」页。
+          修改<b>已经过去</b>的日期需要输入密码。
+        </p>
+      )}
 
       {storageError && (
         <p className="hint" style={{ color: 'var(--err)', marginBottom: 12 }}>
-          浏览器本地存储不可用，本次修改<b>无法保存</b>，请到「导出」页导出 JSON 备份。
+          浏览器本地存储不可用，本次修改<b>无法保存</b>，请到「设置」页导出 JSON 备份。
+        </p>
+      )}
+
+      {pendingWeek && (
+        <p className="hint" style={{ marginBottom: 12 }}>
+          本周（{weekStart} 起）还没归档，班表是否已最终确认？
+          <button
+            type="button"
+            className="btn sm acc"
+            style={{ marginLeft: 8 }}
+            disabled={archiving}
+            onClick={async () => {
+              const next = pendingWeek
+              if (await archiveWeek(weekStart)) {
+                setWeekStart(next)
+                setPendingWeek(null)
+              }
+            }}
+          >
+            确认归档并继续
+          </button>
+          <button
+            type="button"
+            className="btn sm"
+            style={{ marginLeft: 6 }}
+            onClick={() => {
+              setWeekStart(pendingWeek)
+              setPendingWeek(null)
+            }}
+          >
+            不归档，直接切换
+          </button>
+          <button type="button" className="btn sm ghost" style={{ marginLeft: 6 }} onClick={() => setPendingWeek(null)}>
+            留在本周调整
+          </button>
         </p>
       )}
 
@@ -158,50 +235,25 @@ export default function App() {
         <Console
           data={data}
           weekStart={weekStart}
-          setData={setData}
+          setData={guardSetData(data, setData)}
           notify={notify}
+          archived={archived}
+          onArchive={() => void archiveWeek(weekStart)}
         />
       )}
       {tab === 'month' && (
         <MonthBoard data={data} month={month} onMonthChange={setMonth} setData={setData} />
       )}
-      {tab === 'people' && <PeopleView data={data} setData={setData} />}
-      {tab === 'ledger' && (
-        <LedgerView data={data} setData={setData} month={month} onMonthChange={setMonth} />
-      )}
       {tab === 'stats' && (
-        <StatsView data={data} month={month} onMonthChange={setMonth} />
+        <>
+          <YearStats data={data} />
+          <div style={{ height: 14 }} />
+          <LedgerView data={data} setData={setData} month={month} onMonthChange={setMonth} />
+        </>
       )}
-      {tab === 'export' && (
-        <ExportView
-          data={data}
-          setData={setData}
-          month={month}
-          onMonthChange={setMonth}
-          weekStart={weekStart}
-        />
+      {tab === 'settings' && (
+        <SettingsView data={data} setData={setData} theme={theme} onThemeChange={setTheme} notify={notify} />
       )}
-
-      <div className="foot">
-        <span>
-          <b>数据</b>　保存在本机浏览器（paiban.data.v5），建议定期在「导出」页备份。
-        </span>
-        <span>
-          <b>岗位配置</b>　工作日 一号台1 受理2 校对2 扫描1 照相1 填表1 机动0~3；周六/假日 一号台2 填表2 受理3 照相1（无校对、扫描、机动）。
-        </span>
-        <span>
-          <b>512 柜台</b>　独立岗位，工作日 4 人常驻、不计入大厅在岗；周六与法定调休上班日不设此岗。
-        </span>
-        <span>
-          <b>值班组</b>　A、B 两组隔周交替，周六与法定假日整组上岗 8 人；B 组少 1 人，按 A 组名单顺序一人一次轮借。
-        </span>
-        <span>
-          <b>轮转环</b>　7 个位次（101 → 102 → 103 → 104 → 105 → 106 → 填表）每周整体右移一位，机动池的人顶休假缺岗，可在「人员」页拖拽调整。
-        </span>
-        <span>
-          <b>规则校验</b>　班表下方实时列出违反的规则（固定岗、512 柜台、在岗人数、组长位次等），只提示不拦截。
-        </span>
-      </div>
 
       {toast && (
         <div className={`toast ${toast.kind}`}>
@@ -214,10 +266,4 @@ export default function App() {
       )}
     </div>
   )
-}
-
-function shiftWeek(weekStart: string, delta: number): string {
-  const [y, m, d] = weekStart.split('-').map(Number)
-  const date = new Date(y, m - 1, d + delta * 7)
-  return toISO(date)
 }

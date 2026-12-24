@@ -171,7 +171,8 @@ export function restBreakdown(
       continue
     }
     if (plan.onLeavePersonIds.includes(personId)) {
-      leave++
+      // 「调休半天」只算半天假
+      leave += plan.leaveTypeByPerson.get(personId) === '调休半天' ? 0.5 : 1
       continue
     }
     if (!plan.byPerson.get(personId)) offDuty++

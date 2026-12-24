@@ -112,21 +112,6 @@ function LeadIcon() {
   )
 }
 
-function SettingsIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
-    </svg>
-  )
-}
-
 function UpIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -324,7 +309,6 @@ export default function PeopleView({ data, setData }: Props) {
 
   const weekdayCapacity = data.posts.reduce((sum, p) => sum + (p.separate ? 0 : p.capacity), 0)
   const saturdayCapacity = data.posts.reduce((sum, p) => sum + (p.separate ? 0 : p.saturdayCapacity), 0)
-  const counterCapacity = data.posts.reduce((sum, p) => sum + (p.separate ? p.capacity : 0), 0)
 
   const fixedAssignments = data.posts
     .map((post) => ({
@@ -971,10 +955,6 @@ export default function PeopleView({ data, setData }: Props) {
             </table>
           )}
 
-          <p className="note">
-            512 柜台是独立岗位：工作日常驻 512，不与大厅岗位混排，也不计入大厅在岗人数；周六及法定调休上班日不设 512 岗，
-            柜台人员随值班组进大厅。
-          </p>
         </div>
       </div>
 
@@ -995,11 +975,8 @@ export default function PeopleView({ data, setData }: Props) {
               <ResetIcon />
               恢复默认
             </button>
-            <span className="note" style={{ marginTop: 0 }}>
-              基准周 <b>{data.ring?.anchorDate}</b>；往后每一周整体右移一位 —— 101 位由机动池队首补入，填表位的人离环回到池尾。
-              拖动姓名前的把手可调整顺序，也可用 ↑ ↓ 按钮微调，两个区之间可以互拖。
-            </span>
           </div>
+
 
           <div className="grp-hd">
             <i />
@@ -1143,10 +1120,6 @@ export default function PeopleView({ data, setData }: Props) {
             </table>
           )}
 
-          <p className="note">
-            环 = 真实班表里每周整体右移一位的 7 个轮转位次；机动池 = 环外的大厅主班人员，负责顶休假缺岗、做 107 边境证、其余待命
-            （对应真实班表的「816 顶班待命」行）。它与 A/B 值班班组名单相互独立 —— 调整 A/B 组的成员或组内顺序，都不会打乱这里的轮转环。
-          </p>
         </div>
       </div>
 
@@ -1281,11 +1254,6 @@ export default function PeopleView({ data, setData }: Props) {
             })}
           </div>
 
-          <p className="note">
-            A、B 两组隔周交替承担周六及法定假日值班，值班时整组上岗。组内顺序 = 周六当天按组内顺序填岗位位次 = B 组向 A 组借人的先后顺序：
-            B 组比 A 组少 1 人，按 A 组名单顺序一人一次轮借、循环使用。调整顺序可拖拽行首把手，或用上下移动按钮。
-            拖拽只在同一个组内有效；跨组请先用「移出该组」再「加入」。
-          </p>
         </div>
       </div>
 
@@ -1450,10 +1418,6 @@ export default function PeopleView({ data, setData }: Props) {
             </div>
           </div>
 
-          <p className="note">
-            大厅组长管辖除 512 以外的所有岗位，按上表顺序一周一人轮值，当天本人不在岗时由下一位在岗的组长代班；512 柜台组长只负责 512 柜台。组长是职务标签，不是独立岗位：
-            组长当天通常兼一个具体位次。
-          </p>
         </div>
       </div>
 
@@ -1585,10 +1549,6 @@ export default function PeopleView({ data, setData }: Props) {
               </tbody>
             </table>
           )}
-          <p className="note">
-            大厅岗位工作日编制合计 {weekdayCapacity} 位次，周六（含法定调休上班日）编制合计 {saturdayCapacity} 位次；
-            512 柜台编制 {counterCapacity} 人。独立岗（512）单独成块，不计入大厅在岗人数，周六与法定调休上班日不设 512 岗。
-          </p>
 
           <div className="grp-hd">
             <i />
@@ -1623,83 +1583,6 @@ export default function PeopleView({ data, setData }: Props) {
               </tbody>
             </table>
           )}
-          <p className="note">
-            固定岗的人只上本岗，除本岗外不可调岗，休息时由机动岗顶上；照相岗缺人时（固定岗人员不在）全员可顶，任何人都能被拖去顶替照相岗。
-          </p>
-        </div>
-      </div>
-
-      <div className="panel">
-        <h2>
-          <SettingsIcon />
-          小组设置
-          <span className="rt">周六值班隔周交替 · 改完立即生效</span>
-        </h2>
-        <div className="panel-body">
-          <div className="grid2">
-            <div className="field">
-              <label>第一个周六值班组</label>
-              <select
-                className="input"
-                value={data.settings.firstTeam}
-                onChange={(e) => setSetting('firstTeam', e.target.value as AppData['settings']['firstTeam'])}
-              >
-                <option value="A">A 组</option>
-                <option value="B">B 组</option>
-              </select>
-            </div>
-            <div className="field">
-              <label>班组名称</label>
-              <input
-                className="input"
-                type="text"
-                value={data.settings.orgName}
-                onChange={(e) => setSetting('orgName', e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>轮转起始周（周一）</label>
-              <input
-                className="input"
-                type="date"
-                value={data.settings.startDate}
-                onChange={(e) => setSetting('startDate', e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>每人每月休息目标（天）</label>
-              <input
-                className="input"
-                type="number"
-                min={0}
-                value={data.settings.restQuotaDays}
-                onChange={(e) =>
-                  setSetting('restQuotaDays', Math.max(0, toInt(e.target.value, data.settings.restQuotaDays)))
-                }
-              />
-            </div>
-            <div className="field">
-              <label>每日最少在岗人数（不含 512）</label>
-              <input
-                className="input"
-                type="number"
-                min={0}
-                value={data.settings.minDailyHeadcount}
-                onChange={(e) =>
-                  setSetting('minDailyHeadcount', Math.max(0, toInt(e.target.value, data.settings.minDailyHeadcount)))
-                }
-              />
-            </div>
-          </div>
-
-          <p className="note">
-            周六及法定假日由 A、B 两组隔周交替整组上岗：从轮转起始周 {data.settings.startDate} 起的第一个周六排第一个值班组，
-            此后逐周交替。最少在岗人数不含 512 柜台，休息目标只用于月表提示。
-          </p>
-          <p className="note">
-            轮休额度：周六值班 1 天 +1，法定假日加班 1 天 +1，登记调休或补休 1 天 −1。额度当月用完，月末未使用清零，不结转下月；
-            轮休日期在「台账」页手动登记。
-          </p>
         </div>
       </div>
 

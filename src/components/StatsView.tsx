@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import type { AppData, TeamId } from '../types'
-import { currentMonth, shiftMonth, weekdayLabel } from '../lib/date'
+import { currentMonth, monthDates, shiftMonth, weekdayLabel } from '../lib/date'
+import { countRestDays } from '../lib/scheduler'
 import { personDayDetails, personMonthStats, shiftStats } from '../lib/stats'
 import type { DayDetail, PersonMonthStat } from '../lib/stats'
 
@@ -118,7 +119,7 @@ function StatusChip({ detail }: { detail: DayDetail }) {
   if (detail.status === 'duty') return <span className="chip support">值班</span>
   if (detail.status === 'leave') return <span className="chip err">{detail.leaveType ?? '休假'}</span>
   if (detail.status === 'onduty') return <span className="chip">在岗</span>
-  if (detail.status === 'idle') return <span className="chip">轮空</span>
+  if (detail.status === 'idle') return <span className="chip">休息</span>
   return <span className="chip">公休</span>
 }
 
@@ -214,6 +215,8 @@ export default function StatsView({ data, month, onMonthChange }: Props) {
 
         {mode === 'person' ? (
           <PersonTable
+            data={data}
+            month={month}
             stats={sorted}
             details={details}
             expanded={expandedPerson}
@@ -241,6 +244,8 @@ export default function StatsView({ data, month, onMonthChange }: Props) {
  * ------------------------------------------------------------------ */
 
 function PersonTable({
+  data,
+  month,
   stats,
   details,
   expanded,
@@ -250,6 +255,8 @@ function PersonTable({
   teamName,
   inactiveIds,
 }: {
+  data: AppData
+  month: string
   stats: PersonMonthStat[]
   details: DayDetail[]
   expanded: string | null
@@ -262,7 +269,7 @@ function PersonTable({
   return (
     <div>
       {stats.length === 0 ? (
-        <div className="empty">还没有人员，先到「人员」页录入名单。</div>
+        <div className="empty">还没有人员，先到「设置」页录入名单。</div>
       ) : (
         <table className="tbl">
           <thead>
@@ -318,7 +325,7 @@ function PersonTable({
                     </td>
                     <td
                       className="num"
-                      title={`公休 ${stat.offDays} 天 · 轮空 ${stat.idleDays} 天 · 其他休假 ${stat.otherLeaveDays} 天`}
+                      title={`公休 ${stat.offDays} 天 · 未排 ${stat.idleDays} 天 · 其他休假 ${stat.otherLeaveDays} 天`}
                     >
                       {stat.onDutyDays}
                     </td>
@@ -338,6 +345,7 @@ function PersonTable({
                     <tr>
                       <td colSpan={10} className="stat-detail">
                         <div className="pad">
+                          <PersonSummary data={data} month={month} stat={stat} />
                           <div className="row" style={{ marginBottom: 8 }}>
                             <span className="grp-hd" style={{ padding: 0 }}>
                               <i />
@@ -394,12 +402,28 @@ function PersonTable({
         </table>
       )}
 
-      <p className="note">
-        口径：在岗 = 工作日（周一至周五）有岗位的天数，值班 = 周六与法定调休上班日上岗的天数，两者不重复计；
-        轮空 = 上班日未排上且未休假，公休 = 放假 + 周日。轮休额度：值班 1 天 +1，登记调休 / 补休 1 天 −N，
-        年假、病假、事假不影响额度；余额 = 额度+ − 额度−，为负即欠休。额度当月用完，上月末未用完的额度已清零、不结转。
-        512 柜台是独立岗，工作日不计入大厅在岗人数，周六随值班组进大厅时照常记值班 +1。停用人员不参与排班，当月上班日记为轮空。
-      </p>
+    </div>
+  )
+}
+
+/** 个人月度汇总：已休 X / 目标 N · 还差几天 · 调休额度余额 · 休假累计 */
+function PersonSummary({ data, month, stat }: { data: AppData; month: string; stat: PersonMonthStat }) {
+  const quota = data.settings.restQuotaDays
+  const rested = countRestDays(data, stat.personId, monthDates(month))
+  const lack = Math.max(0, quota - rested)
+  return (
+    <div className="row" style={{ marginBottom: 10, gap: 14, fontSize: 13 }}>
+      <span>
+        本月已休 <b>{rested}</b> / {quota} 天
+      </span>
+      <span className={lack > 0 ? 'bal neg' : 'bal pos'}>{lack > 0 ? `还差 ${lack} 天` : '已达标'}</span>
+      <span>
+        调休额度余额{' '}
+        <span className={`bal ${stat.quotaBalance < 0 ? 'neg' : 'pos'}`}>{stat.quotaBalance}</span>
+      </span>
+      <span style={{ color: 'var(--ink-3)' }}>
+        休假累计：调休 {stat.adjustDays} 天 · 补休 {stat.makeUpDays} 天 · 其他休假 {stat.otherLeaveDays} 天
+      </span>
     </div>
   )
 }
@@ -495,11 +519,6 @@ function ShiftTable({
         </table>
       )}
 
-      <p className="note">
-        口径：本表只列值班日（周六与法定调休上班日），值班组 A / B 隔周交替、整组上岗 8 人，B 组少 1 人时按 A 组名单顺序轮借；
-        岗位分工按岗位顺序展开，只列当天有人的岗位。值班 1 天轮休额度 +1，登记调休 / 补休 1 天 −N，
-        额度当月用完，上月末未用完的额度已清零、不结转。
-      </p>
     </div>
   )
 }

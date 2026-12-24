@@ -27,7 +27,7 @@ export interface RuleViolation {
   title: string
   /** 违反的规则，例：「固定岗位人员只能上本岗。」 */
   rule: string
-  /** 怎么改，例：「换回「照相」岗，或到「人员」页取消她的固定岗设置。」 */
+  /** 怎么改，例：「换回「照相」岗，或到「设置」页取消她的固定岗设置。」 */
   fix: string
 }
 
@@ -145,7 +145,7 @@ function checkPeople(ctx: Context): void {
         postId,
         title,
         rule: '停用人员不参与排班。',
-        fix: `在「人员」页把${name}恢复为在职，或把她从当天排班中移除。`,
+        fix: `在「设置」页把${name}恢复为在职，或把她从当天排班中移除。`,
       })
       continue
     }
@@ -159,7 +159,7 @@ function checkPeople(ctx: Context): void {
         postId,
         title,
         rule: '固定岗位人员只能上本岗。',
-        fix: `换回「${postNameOf(posts, person.fixedPostId)}」岗，或到「人员」页取消${name}的固定岗设置。`,
+        fix: `换回「${postNameOf(posts, person.fixedPostId)}」岗，或到「设置」页取消${name}的固定岗设置。`,
       })
     }
 
@@ -172,7 +172,7 @@ function checkPeople(ctx: Context): void {
         postId,
         title: `${title}（当天是${name}的轮休日）`,
         rule: '每周固定轮休日不上岗。',
-        fix: `把${name}从当天排班里撤下，或到「人员」页改掉她的固定轮休日。`,
+        fix: `把${name}从当天排班里撤下，或到「设置」页改掉她的固定轮休日。`,
       })
     }
 
@@ -187,7 +187,7 @@ function checkPeople(ctx: Context): void {
           postId,
           title,
           rule: '512 柜台人员工作日只上 512 岗。',
-          fix: `把${name}调回 512 柜台，或到「人员」页调整她的岗位归属。`,
+          fix: `把${name}调回 512 柜台，或到「设置」页调整她的岗位归属。`,
         })
       }
     }
@@ -221,7 +221,7 @@ function checkPeople(ctx: Context): void {
         postId,
         title,
         rule: '个人岗位限制。',
-        fix: `${name}只允许上「${allowed}」，换到允许的岗位，或到「人员」页放宽她的岗位限制。`,
+        fix: `${name}只允许上「${allowed}」，换到允许的岗位，或到「设置」页放宽她的岗位限制。`,
       })
     }
   }
@@ -262,7 +262,7 @@ function checkOverrideSlots(ctx: Context): void {
           postId,
           title,
           rule: '停用人员不参与排班。',
-          fix: `在「人员」页把${name}恢复为在职，或把她从当天排班中移除。`,
+          fix: `在「设置」页把${name}恢复为在职，或把她从当天排班中移除。`,
         })
       }
 
@@ -444,7 +444,7 @@ function checkRingStaffing(ctx: Context, expected: number): void {
     date,
     title: `${label} · 轮转环只有 ${count} 人（应为 ${expected} 人）`,
     rule: '轮转环应按位次配满，缺的人由机动池顶上。',
-    fix: `到「人员」页的「平日轮转环」补齐 ${expected - count} 人，或从机动池里把队首的人拖进环内。`,
+    fix: `到「设置」页的「平日轮转环」补齐 ${expected - count} 人，或从机动池里把队首的人拖进环内。`,
   })
 }
 
