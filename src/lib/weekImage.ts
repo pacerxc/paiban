@@ -339,15 +339,25 @@ export function exportWeekImage(data: AppData, weekStart: string): void {
   ctx.textAlign = 'right'
   ctx.fillText('值班时间以班组通知为准', X0 + WIDTH, BOTTOM + 16)
 
-  canvas.toBlob((blob) => {
-    if (!blob) return
-    const url = URL.createObjectURL(blob)
+  const filename = `排班表-${month}月第${weekNo}周-${weekStart.replace(/-/g, '')}.png`
+  const save = (href: string, revoke?: () => void) => {
     const link = document.createElement('a')
-    link.href = url
-    link.download = `排班表-${month}月第${weekNo}周-${weekStart.replace(/-/g, '')}.png`
+    link.href = href
+    link.download = filename
     document.body.appendChild(link)
     link.click()
     link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 5000)
-  }, 'image/png')
+    if (revoke) setTimeout(revoke, 5000)
+  }
+
+  // Chrome 49（32 位 Win7 的最后一版）没有 canvas.toBlob，用 toDataURL 兜底
+  if (typeof canvas.toBlob === 'function') {
+    canvas.toBlob((blob) => {
+      if (!blob) return
+      const url = URL.createObjectURL(blob)
+      save(url, () => URL.revokeObjectURL(url))
+    }, 'image/png')
+  } else {
+    save(canvas.toDataURL('image/png'))
+  }
 }

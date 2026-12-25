@@ -288,7 +288,11 @@ while ($listener.IsListening) {
       throw '非法路径'
     }
     if (-not (Test-Path -LiteralPath $full) -or (Get-Item -LiteralPath $full).PSIsContainer) {
-      $full = $index
+      # 找不到资源：只有「浏览器直接打开一个页面」才回首页。
+      # 静态资源（js/css/字体）必须回 404 —— 否则浏览器会把 HTML 当 JS 执行，
+      # 结果是整页白屏，控制台只报一句语法错误，看不出真实原因。
+      $accept = [string]$ctx.Request.Headers['Accept']
+      if ($accept -like '*text/html*') { $full = $index } else { throw "找不到文件：$rel" }
     }
 
     $ext = [IO.Path]::GetExtension($full).ToLower()
