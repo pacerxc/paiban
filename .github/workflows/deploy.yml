@@ -28,8 +28,8 @@ jobs:
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          # 直接发布已构建好的便携版产物（源码 src 停在 12-01，不再作为线上来源）
-          path: release-20261201/dist
+          # 发布本次构建产物，不再引用仓库里手工拷贝的副本
+          path: dist
 
   deploy:
     needs: build

@@ -69,6 +69,11 @@ if (-not $scriptPath) { $scriptPath = $PSCommandPath }
 $scriptDir = Split-Path -Parent $scriptPath
 $root  = Split-Path -Parent $scriptDir             # 项目根目录（scripts 的上一级）
 $dist  = Join-Path $root 'dist'
+# 发布目录不再保存产物副本：同级找不到 dist 时，改用上一级（仓库根）的 dist
+if (-not (Test-Path (Join-Path $dist 'index.html'))) {
+  $parentDist = Join-Path (Split-Path -Parent $root) 'dist'
+  if (Test-Path (Join-Path $parentDist 'index.html')) { $dist = $parentDist }
+}
 $index = Join-Path $dist 'index.html'
 
 # 顶层错误日志：万一这台机器上还有别的 PS2.0/.NET 兼容问题，自动写日志到程序目录，方便排查
