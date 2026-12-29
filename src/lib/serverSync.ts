@@ -10,8 +10,15 @@ import { normalize, purgeBeforeStart } from './store'
  */
 
 const SAVED_AT_KEY = 'paiban.savedAt'
-const STORAGE_KEY = 'paiban.data.v6'
-const LEGACY_KEYS = ['paiban.data.v5', 'paiban.data.v4', 'paiban.data.v3', 'paiban.data.v2', 'paiban.data.v1']
+const STORAGE_KEY = 'paiban.data.v7'
+const LEGACY_KEYS = [
+  'paiban.data.v6',
+  'paiban.data.v5',
+  'paiban.data.v4',
+  'paiban.data.v3',
+  'paiban.data.v2',
+  'paiban.data.v1',
+]
 
 interface SyncState {
   ready: boolean
