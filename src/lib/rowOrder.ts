@@ -37,6 +37,13 @@ export function sortPostsByRow(posts: Post[]): Post[] {
 
 /** 表格的一行：多人岗位按 slotHints 拆成一行一个位次 */
 export interface TableRow {
+  /**
+   * 行键：岗位 id + 位次下标，如 `post_2#0`（受理岗第 1 位次）。
+   *
+   * 整岗一行（机动 107 / 512 柜台）没有位次下标，用岗位 id 本身当键。
+   * 这个键是 dayPlans 存储的最小单位 —— 一行一个「袋子」，行内人数不限。
+   */
+  key: string
   post: Post
   /** null = 整岗一行（机动 107 / 512 柜台）；数字 = 该岗第几个位次 */
   slot: number | null
@@ -46,6 +53,13 @@ export interface TableRow {
   multi: boolean
   /** 独立岗（512 柜台） */
   counter: boolean
+  /**
+   * 这一行的编制人数（仅作提示，不限制加人或减人）。
+   *
+   * 拆成多位的岗位每行编制 1 人；整岗一行时用岗位自己的编制
+   * （0 表示不限，如 512 柜台与 107 机动）。
+   */
+  capacity: number
 }
 
 /**
@@ -59,14 +73,26 @@ export function buildTableRows(posts: Post[]): TableRow[] {
     const counter = post.separate === true
     const labels = post.slotHints ?? []
     if (labels.length > 1) {
-      labels.forEach((label, i) => out.push({ post, slot: i, label, multi: false, counter }))
+      labels.forEach((label, i) =>
+        out.push({
+          key: `${post.id}#${i}`,
+          post,
+          slot: i,
+          label,
+          multi: false,
+          counter,
+          capacity: 1,
+        }),
+      )
     } else {
       out.push({
+        key: post.id,
         post,
         slot: null,
         label: labels[0] ?? post.hint ?? post.name,
         multi: post.capacity !== 1,
         counter,
+        capacity: post.capacity,
       })
     }
   }

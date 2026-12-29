@@ -1,5 +1,5 @@
 import type { AppData } from '../types'
-import { addDays, toISO } from './date'
+import { toISO } from './date'
 
 /**
  * 过去日期的修改保护。
@@ -15,18 +15,6 @@ export const unlocked: Record<string, 1> = {}
 
 export function todayISO(): string {
   return toISO(new Date())
-}
-
-function datesBetween(start: string, end: string): string[] {
-  const out: string[] = []
-  let cur = start
-  let guard = 0
-  while (cur <= end && guard < 4000) {
-    out.push(cur)
-    cur = addDays(cur, 1)
-    guard += 1
-  }
-  return out
 }
 
 /** 比较两份数据，列出被改动到的日期 */
@@ -47,6 +35,7 @@ export function touchedDates(prev: AppData, next: AppData): string[] {
     }
   }
 
+  // 休息登记：单日记录，改动落在它登记的那一天
   const prevLeaves = new Map((prev.leaves || []).map((l) => [l.id, l]))
   const nextLeaves = new Map((next.leaves || []).map((l) => [l.id, l]))
   for (const id of new Set([...prevLeaves.keys(), ...nextLeaves.keys()])) {
@@ -54,18 +43,7 @@ export function touchedDates(prev: AppData, next: AppData): string[] {
     const b = nextLeaves.get(id)
     if (JSON.stringify(a) !== JSON.stringify(b)) {
       const one = (a || b)!
-      for (const d of datesBetween(one.start, one.end)) hit.add(d)
-    }
-  }
-
-  const prevLedger = new Map((prev.ledger || []).map((e) => [e.id, e]))
-  const nextLedger = new Map((next.ledger || []).map((e) => [e.id, e]))
-  for (const id of new Set([...prevLedger.keys(), ...nextLedger.keys()])) {
-    const a = prevLedger.get(id)
-    const b = nextLedger.get(id)
-    if (JSON.stringify(a) !== JSON.stringify(b)) {
-      const one = a || b
-      if (one && one.date) hit.add(one.date)
+      if (one.date) hit.add(one.date)
     }
   }
 

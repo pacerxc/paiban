@@ -1,6 +1,7 @@
 import type { AppData, LeaveRecord, Person, Post, TeamId } from '../types'
 import { diffDays, parseISO, startOfWeek, weekIndexOf } from './date'
 import { holidayState } from './holidays'
+import { buildTableRows } from './rowOrder'
 
 /** 当天排班类型 */
 export type PlanType =
@@ -28,8 +29,15 @@ export interface DayPlan {
   type: PlanType
   /** personId -> 当天岗位，null 表示不在岗 */
   byPerson: Map<string, string | null>
+  /** 岗位 -> 当天的人（按位次顺序） */
   byPost: Map<string, string[]>
-  /** 当天既没排班也没休假的人（轮空 / 休整） */
+  /**
+   * 行键 -> 该行的人（行内人数不限，顺序即显示顺序）。
+   *
+   * 行键与 lib/rowOrder 的 `buildTableRows` 一致（如 `post_2#0` = 受理岗第 1 位次）。
+   */
+  byRow: Map<string, string[]>
+  /** 当天既没排班也没休假的人（没排上岗位） */
   resting: string[]
   /** 当天休假的人（personId） */
   onLeavePersonIds: string[]
@@ -41,7 +49,7 @@ export interface DayPlan {
   vacant: Map<string, number>
   /** 每个岗位当天的实际位次数（浮动岗按当天人数算） */
   slotCount: Map<string, number>
-  /** 当天总位次（不含独立岗 512） */
+  /** 每天总位次（不含独立岗 512） */
   capacity: number
   /** 当天在岗人数（不含独立岗 512） */
   onDuty: number
@@ -91,7 +99,7 @@ export function isOnLeave(data: AppData, personId: string, date: string): boolea
   const list = leaveIndex(data).get(personId)
   if (!list || list.length === 0) return false
   for (const leave of list) {
-    if (leave.start <= date && leave.end >= date) return true
+    if (leave.date === date) return true
   }
   return false
 }
@@ -100,14 +108,14 @@ export function leaveOf(data: AppData, personId: string, date: string): LeaveRec
   const list = leaveIndex(data).get(personId)
   if (!list) return undefined
   for (const leave of list) {
-    if (leave.start <= date && leave.end >= date) return leave
+    if (leave.date === date) return leave
   }
   return undefined
 }
 
 /** 某人某月的休假记录 */
 export function leavesInMonth(data: AppData, month: string): LeaveRecord[] {
-  return data.leaves.filter((l) => l.start.slice(0, 7) <= month && l.end.slice(0, 7) >= month)
+  return data.leaves.filter((l) => l.date.slice(0, 7) === month)
 }
 
 /* ------------------------------------------------------------------ *
@@ -328,16 +336,27 @@ function addDaysLocal(date: string, days: number): string {
 
 interface Ctx {
   active: Person[]
+  /** 当天登记了休息的人 */
   leaveSet: Set<string>
-  /** 当天不上岗的人 = 休假 + 每周固定轮休 */
+  /** 自动排班时不上岗的人 = 休假 + 每周固定轮休（手工覆盖时可以被拖进岗位覆盖） */
   offSet: Set<string>
   /** 当天是本人「每周固定轮休日」的人 */
   restWeekdaySet: Set<string>
-  leaveTypeByPerson: Map<string, LeaveRecord['type']>
   onLeavePersonIds: string[]
   byPerson: Map<string, string | null>
   /** 岗位位次：postId -> 已占用的人员 */
   slotOwner: Map<string, string[]>
+}
+
+/** 休息行上的状态标签：三种休息状态 + 「休」（没排上岗位） */
+export type RestTag = LeaveRecord['type'] | '休'
+
+/** 休息行的一行 */
+export interface RestRowEntry {
+  id: string
+  tag: RestTag
+  /** leave = 登记了休息；rest = 固定轮休日；off = 没排上岗位 */
+  kind: 'leave' | 'rest' | 'off'
 }
 
 /**
@@ -368,23 +387,49 @@ function place(ctx: Ctx, personId: string, postId: string, limit: number): boole
   return true
 }
 
+/**
+ * 自动排班结果 -> 行袋子。
+ *
+ * 行与行的关系见 lib/rowOrder：
+ * - 拆成多位的岗位（102/103、104/105）→ 每个位次一行，各拿数组里对应位置的人
+ * - 整岗一行（107 机动 / 512 柜台）→ 整条数组搬过去
+ *
+ * 机动岗（leftover）的人名倒序进桶 —— 倒序只在这里做一次，
+ * 周表、归档 xlsx、导出图三处都直接读这份顺序，手工改过也不会被反转回去。
+ */
+function rowsFromOwners(
+  rows: ReturnType<typeof buildTableRows>,
+  slotOwner: Map<string, string[]>,
+): Map<string, string[]> {
+  const byRow = new Map<string, string[]>()
+  for (const row of rows) {
+    const owners = slotOwner.get(row.post.id) ?? []
+    if (row.slot === null) {
+      byRow.set(row.key, row.post.flexMode === 'leftover' ? [...owners].reverse() : [...owners])
+    } else {
+      const id = owners[row.slot]
+      byRow.set(row.key, id ? [id] : [])
+    }
+  }
+  return byRow
+}
+
 /** 生成某一天的排班（含手工覆盖与休假） */
 export function planDay(data: AppData, date: string): DayPlan {
   const weekday = parseISO(date).getDay()
   const state = dayState(data, date)
   const active = data.people.filter((p) => p.active)
+  const rows = buildTableRows(data.posts)
 
-  const onLeavePersonIds: string[] = []
-  const leaveTypeByPerson = new Map<string, LeaveRecord['type']>()
+  // 登记了休息的人（自动排班时不上岗；手工拖拽可以覆盖）
+  const leaveSet = new Set<string>()
   for (const person of active) {
     const leave = leaveOf(data, person.id, date)
-    if (leave) {
-      onLeavePersonIds.push(person.id)
-      leaveTypeByPerson.set(person.id, leave.type)
-    }
+    if (!leave) continue
+    leaveSet.add(person.id)
   }
 
-  const leaveSet = new Set(onLeavePersonIds)
+  // 固定轮休日：默认值，可被手工拖拽覆盖
   const restWeekdaySet = state.working ? restWeekdayIds(data, date) : new Set<string>()
   const offSet = new Set<string>([...leaveSet, ...restWeekdaySet])
 
@@ -393,8 +438,7 @@ export function planDay(data: AppData, date: string): DayPlan {
     leaveSet,
     offSet,
     restWeekdaySet,
-    leaveTypeByPerson,
-    onLeavePersonIds,
+    onLeavePersonIds: [],
     byPerson: new Map<string, string | null>(),
     slotOwner: new Map<string, string[]>(),
   }
@@ -411,34 +455,56 @@ export function planDay(data: AppData, date: string): DayPlan {
     }
   }
 
-  // 手工覆盖：整日替换该日的岗位安排（槽位为 null 表示该位次空缺）
+  // 手工覆盖：整日替换该日的安排（行键 -> 该行的人，行内人数不限）
   const override = data.dayPlans[date]
   let overriddenPlan = false
+  let byRow = rowsFromOwners(rows, ctx.slotOwner)
+
   if (override && state.working) {
     overriddenPlan = true
-    for (const person of active) ctx.byPerson.set(person.id, null)
-    ctx.slotOwner = new Map<string, string[]>()
-    const assigned = new Set<string>()
-    for (const post of data.posts) {
-      const slots = override[post.id] ?? []
-      for (const personId of slots) {
-        if (!personId || assigned.has(personId)) continue
-        const person = active.find((p) => p.id === personId)
-        if (!person || ctx.offSet.has(personId)) continue
-        assigned.add(personId)
-        ctx.byPerson.set(personId, post.id)
-        const owners = ctx.slotOwner.get(post.id) ?? []
-        owners.push(personId)
-        ctx.slotOwner.set(post.id, owners)
-      }
+    byRow = new Map<string, string[]>()
+    for (const row of rows) {
+      byRow.set(row.key, [...(override[row.key] ?? [])])
     }
   }
 
-  // 休假与轮休优先级最高
-  for (const personId of ctx.offSet) ctx.byPerson.set(personId, null)
+  // 行袋子 -> 人与岗位：一人一天只上一个岗位（重复出现的后出现的忽略）
+  const assigned = new Set<string>()
+  const cleanRows = new Map<string, string[]>()
+  for (const row of rows) {
+    const list: string[] = []
+    for (const personId of byRow.get(row.key) ?? []) {
+      if (assigned.has(personId)) continue
+      assigned.add(personId)
+      list.push(personId)
+    }
+    cleanRows.set(row.key, list)
+  }
 
-  const leaderId = resolveLeader(data, date, ctx.byPerson)
-  const counterLeaderId = resolveCounterLeader(data, ctx.byPerson)
+  const byPerson = new Map<string, string | null>()
+  for (const person of active) byPerson.set(person.id, null)
+  const byPost = new Map<string, string[]>()
+  for (const post of data.posts) byPost.set(post.id, [])
+  for (const row of rows) {
+    const list = cleanRows.get(row.key) ?? []
+    for (const personId of list) byPerson.set(personId, row.post.id)
+    byPost.get(row.post.id)!.push(...list)
+  }
+
+  // 休息状态：登记了休息、且当天没被排上岗位的人
+  // （被拖进岗位 = 上班，此时不再算休息）
+  const onLeavePersonIds: string[] = []
+  const leaveTypeByPerson = new Map<string, LeaveRecord['type']>()
+  for (const person of active) {
+    if (byPerson.get(person.id)) continue
+    const leave = leaveOf(data, person.id, date)
+    if (!leave) continue
+    onLeavePersonIds.push(person.id)
+    leaveTypeByPerson.set(person.id, leave.type)
+  }
+
+  const leaderId = resolveLeader(data, date, byPerson)
+  const counterLeaderId = resolveCounterLeader(data, byPerson)
   const leaderVacant = leaderId === null && state.working
 
   return buildPlan({
@@ -446,7 +512,13 @@ export function planDay(data: AppData, date: string): DayPlan {
     date,
     weekday,
     state,
-    ctx,
+    rows,
+    cleanRows,
+    byPerson,
+    byPost,
+    onLeavePersonIds,
+    leaveTypeByPerson,
+    restWeekdaySet,
     leaderId,
     counterLeaderId,
     leaderVacant,
@@ -728,7 +800,14 @@ interface BuildArgs {
   date: string
   weekday: number
   state: DayStateInfo
-  ctx: Ctx
+  rows: ReturnType<typeof buildTableRows>
+  /** 行键 -> 该行的人（一人一天只上一个岗位） */
+  cleanRows: Map<string, string[]>
+  byPerson: Map<string, string | null>
+  byPost: Map<string, string[]>
+  onLeavePersonIds: string[]
+  leaveTypeByPerson: Map<string, LeaveRecord['type']>
+  restWeekdaySet: Set<string>
   leaderId: string | null
   counterLeaderId: string | null
   leaderVacant: boolean
@@ -737,57 +816,66 @@ interface BuildArgs {
 }
 
 function buildPlan(args: BuildArgs): DayPlan {
-  const { data, date, state, ctx } = args
+  const { data, date, state, rows, cleanRows, byPerson, byPost } = args
 
-  // 岗位人员按「位次顺序」排列 —— 受理岗的第 1 位是 102、第 2 位是 103，
-  // 不能按名单顺序排，否则同一岗位的两位次会串位。
-  const byPost = new Map<string, string[]>()
-  for (const post of data.posts) {
-    const owners = ctx.slotOwner.get(post.id) ?? []
-    byPost.set(post.id, owners.filter((id) => ctx.byPerson.get(id)))
+  // 每行的编制：拆成多位的岗位每行 1 人；整岗一行用岗位编制（0 = 不限）
+  const rowCapacity = new Map<string, number>()
+  for (const row of rows) {
+    const nominal = capacityOf(row.post, date, data)
+    // 整岗一行的浮动岗按当天实际人数，其余按编制
+    if (row.slot === null && row.post.flexMode) {
+      rowCapacity.set(row.key, cleanRows.get(row.key)?.length ?? 0)
+    } else {
+      rowCapacity.set(row.key, row.capacity === 0 ? nominal : row.capacity)
+    }
   }
 
-  // 实际位次数：固定岗用编制，浮动岗按当天实际人数
+  // 每行的空缺：编制减实际（只在编制有限时算）
+  const vacant = new Map<string, number>()
+  for (const row of rows) {
+    const count = cleanRows.get(row.key)?.length ?? 0
+    const cap = rowCapacity.get(row.key) ?? 0
+    vacant.set(row.key, state.working && cap > 0 ? Math.max(0, cap - count) : 0)
+  }
+
+  // 岗位位次数（保留给人数统计）：固定岗用编制，浮动岗按当天实际人数
   const slotCount = new Map<string, number>()
   for (const post of data.posts) {
     const nominal = capacityOf(post, date, data)
-    if (post.flexMode === 'available') {
-      slotCount.set(post.id, byPost.get(post.id)!.length)
-    } else if (post.flexMode === 'leftover') {
-      slotCount.set(post.id, byPost.get(post.id)!.length)
+    if (post.flexMode) {
+      slotCount.set(post.id, byPost.get(post.id)?.length ?? 0)
     } else {
       slotCount.set(post.id, nominal)
     }
   }
 
-  const vacant = new Map<string, number>()
-  for (const post of data.posts) {
-    const count = byPost.get(post.id)!.length
-    const total = slotCount.get(post.id)!
-    vacant.set(post.id, state.working ? Math.max(0, total - count) : 0)
-  }
-
-  const resting = ctx.active
-    .filter((p) => !ctx.byPerson.get(p.id) && !ctx.leaveSet.has(p.id))
+  // 没排上岗位的人：不在岗、也没登记休息
+  const resting = data.people
+    .filter((p) => p.active && !byPerson.get(p.id) && !args.onLeavePersonIds.includes(p.id))
     .map((p) => p.id)
 
   let onDuty = 0
   let capacity = 0
   let coreOnDuty = 0
   let coreCapacity = 0
-  for (const post of data.posts) {
+  for (const row of rows) {
+    const post = row.post
     if (post.separate) continue
-    capacity += slotCount.get(post.id)!
+    const count = cleanRows.get(row.key)?.length ?? 0
+    capacity += count
     // 核心位次 = 8 个大厅固定编制位次；机动岗与边境证都不计入基数
-    if (post.flexMode !== 'leftover' && !post.optional) coreCapacity += slotCount.get(post.id)!
+    if (post.flexMode !== 'leftover' && !post.optional) {
+      coreCapacity += 1
+      if (count > 0) coreOnDuty += 1
+    }
   }
-  for (const person of ctx.active) {
-    const postId = ctx.byPerson.get(person.id)
+  for (const person of data.people) {
+    if (!person.active) continue
+    const postId = byPerson.get(person.id)
     if (!postId) continue
     const post = data.posts.find((p) => p.id === postId)
     if (post?.separate) continue
     onDuty++
-    if (post && post.flexMode !== 'leftover' && !post.optional) coreOnDuty++
   }
 
   return {
@@ -796,12 +884,13 @@ function buildPlan(args: BuildArgs): DayPlan {
     working: state.working,
     overridden: state.overridden,
     type: state.type,
-    byPerson: ctx.byPerson,
+    byPerson,
     byPost,
+    byRow: cleanRows,
     resting,
-    onLeavePersonIds: ctx.onLeavePersonIds,
-    restWeekdayPersonIds: [...ctx.restWeekdaySet],
-    leaveTypeByPerson: ctx.leaveTypeByPerson,
+    onLeavePersonIds: args.onLeavePersonIds,
+    restWeekdayPersonIds: [...args.restWeekdaySet],
+    leaveTypeByPerson: args.leaveTypeByPerson,
     vacant,
     slotCount,
     capacity,
@@ -814,6 +903,36 @@ function buildPlan(args: BuildArgs): DayPlan {
     dutyTeamId: args.dutyTeamId,
     overriddenPlan: args.overriddenPlan,
   }
+}
+
+/**
+ * 休息行名单：每个人一个标签。
+ *
+ * - leave：登记了休息的人 → 标签是他的休息类型（调休 / 调半 / 休假）
+ * - rest：固定轮休日的人 → 标签「调休」
+ * - off：没排上岗位的人 → 标签「休」（不是一种休息状态，不纳入统计）
+ *
+ * 工作日不会出现 off —— 机动岗 107 把所有人吸收了。
+ */
+export function restRowOf(data: AppData, plan: DayPlan): RestRowEntry[] {
+  const out: RestRowEntry[] = []
+  if (!plan.working) {
+    return data.people
+      .filter((p) => p.active)
+      .map((p) => ({ id: p.id, tag: '休' as RestTag, kind: 'off' as const }))
+  }
+  for (const id of plan.onLeavePersonIds) {
+    out.push({ id, tag: plan.leaveTypeByPerson.get(id) ?? '休假', kind: 'leave' })
+  }
+  for (const id of plan.resting) {
+    if (plan.onLeavePersonIds.includes(id)) continue
+    if (plan.restWeekdayPersonIds.includes(id)) {
+      out.push({ id, tag: '调休', kind: 'rest' })
+    } else {
+      out.push({ id, tag: '休', kind: 'off' })
+    }
+  }
+  return out
 }
 
 /* ------------------------------------------------------------------ *
@@ -848,14 +967,8 @@ export function checkPersonPost(
     return fail(`${date} 已设为放假，全员不排班`, '规则：放假当天不安排任何岗位。')
   }
 
-  const leave = leaveOf(data, personId, date)
-  if (leave) {
-    return fail(
-      `${person.name} 当天${leave.type}（${leave.start} ~ ${leave.end}），不能排班`,
-      '规则：休假期间不排班。',
-    )
-  }
-
+  // 休假不再是硬拦：把休假中的人拖进岗位 = 转在岗（当天那条休息登记当场删除），
+  // 所以这里不再拦「休假期间排班」。
   const post = data.posts.find((p) => p.id === postId)
   if (!post) return fail('岗位不存在', '规则：只能排到已设置的岗位。')
 

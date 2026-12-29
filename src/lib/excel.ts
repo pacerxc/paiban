@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx'
 import type { AppData } from '../types'
 import { addDays, parseISO, weekdayLabel } from './date'
-import { planRange } from './scheduler'
+import { planRange, restRowOf } from './scheduler'
 import { buildTableRows } from './rowOrder'
 
 /**
@@ -25,15 +25,14 @@ export function buildWeekWorkbook(data: AppData, weekStart: string): XLSX.WorkBo
 
   // 行序与周表一致：与导出图共用 buildTableRows（101…106 → 填表 → 107 → 拍照 → 512），多人岗按 slotHints 拆行
   for (const def of buildTableRows(data.posts)) {
-    const post = def.post
     rows.push([
       def.label,
       ...dates.map((date) => {
         const plan = plans.get(date)!
         if (!plan.working) return ''
-        const ids = (plan.byPost.get(post.id) ?? []).filter((id) => plan.byPerson.get(id))
-        const pick = def.slot === null ? ids : ids[def.slot] ? [ids[def.slot]!] : []
-        return pick
+        // 行级模型：直接读这一行的人（行内人数不限，顺序即显示顺序）
+        const ids = plan.byRow.get(def.key) ?? []
+        return ids
           .map((id) => {
             const name = nameById.get(id) ?? ''
             return plan.leaderId === id || plan.counterLeaderId === id ? `${name}★` : name
@@ -48,22 +47,11 @@ export function buildWeekWorkbook(data: AppData, weekStart: string): XLSX.WorkBo
     ...dates.map((date) => {
       const plan = plans.get(date)!
       if (!plan.working) return '全员放假'
-      const names: string[] = []
-      for (const id of plan.onLeavePersonIds) {
-        const type = plan.leaveTypeByPerson.get(id)
-        const tag =
-          type === '调休半天'
-            ? '调休半天'
-            : type === '调休' || type === '补休'
-              ? '调休'
-              : '休假'
-        names.push(`${nameById.get(id) ?? ''}（${tag}）`)
-      }
-      for (const id of plan.resting) {
-        if (plan.onLeavePersonIds.includes(id)) continue
-        const tag = plan.restWeekdayPersonIds.includes(id) ? '调休' : '公休'
-        names.push(`${nameById.get(id) ?? ''}（${tag}）`)
-      }
+      // 休息行：一个人一条，标签直接取休息行的标签（调休 / 调半 / 休假 / 休）
+      const names = restRowOf(data, plan).map((entry) => {
+        const name = nameById.get(entry.id) ?? ''
+        return `${name}（${entry.tag}）`
+      })
       return names.join('、')
     }),
   ])

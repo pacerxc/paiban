@@ -621,19 +621,18 @@ export default function PeopleView({ data, setData }: Props) {
     if (!person) return
     setConfirm({
       title: '删除人员',
-      body: `确定删除「${person.name}」？该员的休假记录、台账和手工排班会一起删除，班组名单也会移除。`,
+      body: `确定删除「${person.name}」？该员的休假记录和手工排班会一起删除，班组名单也会移除。`,
       confirmText: '删除',
       onConfirm: () => {
         setData((prev) => {
-          const dayPlans: Record<string, Record<string, (string | null)[]>> = {}
+          const dayPlans: Record<string, Record<string, string[]>> = {}
           for (const date of Object.keys(prev.dayPlans)) {
             const plan = prev.dayPlans[date]
-            const entry: Record<string, (string | null)[]> = {}
-            for (const postId of Object.keys(plan)) {
-              const ids: (string | null)[] = plan[postId]
-              // 该员所在的位次留空，保留槽位顺序
-              const kept = ids.map((pid) => (pid === id ? null : pid))
-              if (kept.length) entry[postId] = kept
+            const entry: Record<string, string[]> = {}
+            for (const rowKey of Object.keys(plan)) {
+              // 该员所在的行里把他去掉，行内其他人保留
+              const kept = plan[rowKey].filter((pid) => pid !== id)
+              if (kept.length) entry[rowKey] = kept
             }
             if (Object.keys(entry).length) dayPlans[date] = entry
           }
@@ -650,7 +649,6 @@ export default function PeopleView({ data, setData }: Props) {
               memberIds: t.memberIds.filter((mid) => mid !== id),
             })),
             leaves: prev.leaves.filter((l) => l.personId !== id),
-            ledger: prev.ledger.filter((e) => e.personId !== id),
             dayPlans,
             dayLeaders,
           }
@@ -698,14 +696,15 @@ export default function PeopleView({ data, setData }: Props) {
       confirmText: '删除',
       onConfirm: () => {
         setData((prev) => {
-          const dayPlans: Record<string, Record<string, (string | null)[]>> = {}
+          const dayPlans: Record<string, Record<string, string[]>> = {}
           for (const date of Object.keys(prev.dayPlans)) {
             const plan = prev.dayPlans[date]
-            const entry: Record<string, (string | null)[]> = {}
-            for (const postId of Object.keys(plan)) {
+            const entry: Record<string, string[]> = {}
+            for (const rowKey of Object.keys(plan)) {
+              // 行键是「岗位id」或「岗位id#位次」，前缀命中即属于该岗位组
+              const postId = rowKey.split('#')[0]
               if (postId === id) continue
-              const ids: (string | null)[] = plan[postId]
-              entry[postId] = ids
+              entry[rowKey] = plan[rowKey]
             }
             if (Object.keys(entry).length) dayPlans[date] = entry
           }
@@ -725,10 +724,6 @@ export default function PeopleView({ data, setData }: Props) {
         setToast({ kind: 'ok', title: '已删除岗位组', text: post.name })
       },
     })
-  }
-
-  function setSetting<K extends keyof AppData['settings']>(key: K, value: AppData['settings'][K]) {
-    setData((prev) => ({ ...prev, settings: { ...prev.settings, [key]: value } }))
   }
 
   function renderPeopleRows(list: Person[], pool: Pool) {

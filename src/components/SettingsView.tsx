@@ -76,16 +76,6 @@ export default function SettingsView({ data, setData, theme, onThemeChange, noti
               />
             </div>
             <div className="field">
-              <label>每人每月休息目标（天）</label>
-              <input
-                className="input"
-                type="number"
-                min={0}
-                value={data.settings.restQuotaDays}
-                onChange={(e) => setSetting('restQuotaDays', Math.max(0, toInt(e.target.value, data.settings.restQuotaDays)))}
-              />
-            </div>
-            <div className="field">
               <label>每日最少在岗人数</label>
               <input
                 className="input"

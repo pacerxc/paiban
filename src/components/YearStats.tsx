@@ -1,32 +1,21 @@
 import { useMemo, useState } from 'react'
 import type { AppData } from '../types'
 import { addDays, toISO } from '../lib/date'
-import { planRange } from '../lib/scheduler'
+import { restStats } from '../lib/leave'
+import type { RestStatRow } from '../lib/leave'
 
 /**
- * 统计页：按日期区间统计每人的休假 / 调休 / 值班。
+ * 统计页：按日期区间统计每人的调休与休假。
  *
- * 口径：
- * - 休假天数：年假、病假、事假等（真正意义上的假）
- * - 调休天数：调休、补休，以及工作日轮空；「调休半天」按 0.5 计
- * - 值班：周六与法定调休上班日的在岗天数
+ * 口径（唯一判据 = 状态栏上的标识，即周表休息行里显示的那个标签）：
+ * - 标签是「调休 / 调半」→ 记进调休组，调半按 0.5 天算
+ * - 标签是「休假」→ 记进休假组
+ * - 标签是「休」（上班但没排上岗位）→ 不计入任何一类，只出现在表头的「在岗 N · 休息 N」
+ *
+ * 不区分这条标签是主动登记的，还是「每周固定轮休日」自动带出来的：
+ * 只要标签是调休 / 调半 / 休假就计入，标签是「休」就不计入。
+ * 判定全部由 lib/leave.ts 的 restStats 完成，本页不另推口径。
  */
-
-interface Segment {
-  start: string
-  end: string
-  days: number
-}
-
-interface Row {
-  id: string
-  name: string
-  segCount: number
-  leave: number
-  rest: number
-  duty: number
-  segs: Segment[]
-}
 
 const num = (n: number): string => (Number.isInteger(n) ? String(n) : n.toFixed(1))
 
@@ -40,11 +29,9 @@ export default function YearStats({ data }: { data: AppData }) {
   const end = to || todayISO
 
   const result = useMemo(() => {
-    const people = [...data.people]
-      .filter((p) => p.active)
-      .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
-    if (!(from && end && from <= end)) return { rows: [] as Row[], bad: true }
+    if (!(from && end && from <= end)) return { rows: [] as RestStatRow[], bad: true }
 
+    // 逐日展开日期区间（上限 4000 天，防止区间被拉得过长）
     const dates: string[] = []
     let cur = from
     let guard = 0
@@ -54,58 +41,7 @@ export default function YearStats({ data }: { data: AppData }) {
       guard += 1
     }
 
-    const plans = planRange(data, dates)
-    const acc = new Map<string, { leave: number; rest: number; duty: number; days: string[] }>()
-    for (const p of people) acc.set(p.id, { leave: 0, rest: 0, duty: 0, days: [] })
-
-    for (const date of dates) {
-      const plan = plans.get(date)
-      if (!plan) continue
-      for (const p of people) {
-        const item = acc.get(p.id)!
-        if (plan.working === false) continue
-        if (plan.onLeavePersonIds.includes(p.id)) {
-          const type = plan.leaveTypeByPerson.get(p.id) || '年假'
-          if (type === '调休半天') {
-            item.rest += 0.5
-          } else if (type === '调休' || type === '补休') {
-            item.rest += 1
-          } else {
-            item.leave += 1
-            item.days.push(date)
-          }
-          continue
-        }
-        if (plan.type === 'weekday') {
-          if (!plan.byPerson.get(p.id)) item.rest += 1
-        } else if (plan.type === 'duty' && plan.byPerson.get(p.id)) {
-          item.duty += 1
-        }
-      }
-    }
-
-    const rows: Row[] = people.map((p) => {
-      const item = acc.get(p.id)!
-      const segs: Segment[] = []
-      for (const date of item.days.slice().sort()) {
-        const last = segs[segs.length - 1]
-        if (last && addDays(last.end, 1) === date) {
-          last.end = date
-          last.days += 1
-        } else {
-          segs.push({ start: date, end: date, days: 1 })
-        }
-      }
-      return {
-        id: p.id,
-        name: p.name,
-        segCount: segs.length,
-        leave: item.leave,
-        rest: item.rest,
-        duty: item.duty,
-        segs,
-      }
-    })
+    const rows = restStats(data, dates).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
 
     return { rows, bad: false }
   }, [data, from, end])
@@ -182,23 +118,23 @@ export default function YearStats({ data }: { data: AppData }) {
         ) : result.rows.length === 0 ? (
           <div className="empty">还没有人员。</div>
         ) : (
-          <table className="tbl" style={{ width: 'auto', minWidth: 560 }}>
+          <table className="tbl" style={{ width: 'auto', minWidth: 520 }}>
             <thead>
               <tr>
                 <th>姓名</th>
-                <th style={{ textAlign: 'right', width: 88 }}>休假次数</th>
-                <th style={{ textAlign: 'right', width: 88 }}>休假天数</th>
-                <th style={{ textAlign: 'right', width: 88 }}>调休天数</th>
-                <th style={{ textAlign: 'right', width: 88 }}>值班</th>
+                <th style={{ textAlign: 'right', width: 96 }}>调休次数</th>
+                <th style={{ textAlign: 'right', width: 96 }}>调休天数</th>
+                <th style={{ textAlign: 'right', width: 96 }}>休假次数</th>
+                <th style={{ textAlign: 'right', width: 96 }}>休假天数</th>
               </tr>
             </thead>
             <tbody>
               {result.rows.map((row) => (
-                <FragmentRow
-                  key={row.id}
+                <StatRow
+                  key={row.personId}
                   row={row}
-                  expanded={expanded === row.id}
-                  onToggle={() => setExpanded(expanded === row.id ? null : row.id)}
+                  expanded={expanded === row.personId}
+                  onToggle={() => setExpanded(expanded === row.personId ? null : row.personId)}
                   cellStyle={cellStyle}
                   num={num}
                 />
@@ -211,44 +147,45 @@ export default function YearStats({ data }: { data: AppData }) {
   )
 }
 
-function FragmentRow({
+function StatRow({
   row,
   expanded,
   onToggle,
   cellStyle,
   num,
 }: {
-  row: Row
+  row: RestStatRow
   expanded: boolean
   onToggle: () => void
   cellStyle: React.CSSProperties
   num: (n: number) => string
 }) {
+  const hasDetails = row.details.length > 0
   return (
     <>
       <tr
-        onClick={row.segs.length ? onToggle : undefined}
-        style={{ cursor: row.segs.length ? 'pointer' : 'default' }}
+        onClick={hasDetails ? onToggle : undefined}
+        style={{ cursor: hasDetails ? 'pointer' : 'default' }}
       >
         <td style={{ fontWeight: 500 }}>
           <span style={{ display: 'inline-block', width: 14, color: 'var(--ink-3)', fontSize: 10 }}>
-            {row.segs.length ? (expanded ? '▾' : '▸') : ''}
+            {hasDetails ? (expanded ? '▾' : '▸') : ''}
           </span>
           {row.name}
         </td>
-        <td style={cellStyle}>{row.segCount}</td>
-        <td style={cellStyle}>{num(row.leave)}</td>
-        <td style={cellStyle}>{num(row.rest)}</td>
-        <td style={cellStyle}>{num(row.duty)}</td>
+        <td style={cellStyle}>{row.adjustCount}</td>
+        <td style={cellStyle}>{num(row.adjustDays)}</td>
+        <td style={cellStyle}>{row.leaveCount}</td>
+        <td style={cellStyle}>{num(row.leaveDays)}</td>
       </tr>
       {expanded &&
-        row.segs.map((seg) => (
-          <tr key={seg.start}>
-            <td style={{ paddingLeft: 32, color: 'var(--ink-3)', fontSize: 12 }}>
-              {seg.start === seg.end ? seg.start : `${seg.start} ~ ${seg.end}`}
-            </td>
-            <td style={{ ...cellStyle, color: 'var(--ink-3)' }} colSpan={4}>
-              {seg.days} 天
+        row.details.map((detail) => (
+          <tr key={`${detail.date}-${detail.type}`}>
+            <td style={{ paddingLeft: 32, color: 'var(--ink-3)', fontSize: 12 }}>{detail.date}</td>
+            <td style={{ ...cellStyle, color: 'var(--ink-3)' }}>{detail.type}</td>
+            <td style={{ ...cellStyle, color: 'var(--ink-3)' }}>{num(detail.days)}</td>
+            <td style={{ ...cellStyle, color: 'var(--ink-3)' }} colSpan={2}>
+              天
             </td>
           </tr>
         ))}

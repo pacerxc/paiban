@@ -85,38 +85,25 @@ export interface RingState {
   standby: string[]
 }
 
-/** 调休半天：只影响统计与台账（计 0.5 天），不影响当天排班 */
-export type LeaveType = '调休' | '调休半天' | '补休' | '年假' | '病假' | '事假' | '其他'
+/**
+ * 休息状态：只有三种，纯粹是显示标记，不参与任何时长或额度计算。
+ *
+ * - 调休：整天休息（默认态，拖到休息行时的初值）
+ * - 调半：半天调休（统计时按 0.5 天计）
+ * - 休假：请假（年假 / 病假 / 事假 / 其他都归这一类，不再细分）
+ *
+ * 「没被排上岗位」不是一种休息状态 —— 那是排班结果，不是人自己请的假。
+ */
+export type LeaveType = '调休' | '调半' | '休假'
 
+/** 一条休息登记：单日、只带标记 */
 export interface LeaveRecord {
   id: string
   personId: string
   type: LeaveType
-  start: string
-  end: string
-  note?: string
-  /** 若该休假在台账中自动扣减，记录关联的台账条目 id */
-  ledgerId?: string
-  /**
-   * 跨天休假按天拆成多条台账时，这些条目 id 全在这里；
-   * ledgerId 仍指向第一条（兼容旧数据与旧代码）。
-   */
-  ledgerIds?: string[]
-}
-
-/** 台账来源：值班自动 +1 / 休假自动 −N / 手动调整 */
-export type LedgerSource = 'duty' | 'leave' | 'manual'
-
-export interface LedgerEntry {
-  id: string
-  personId: string
+  /** 休息当天（单日记录，start = end） */
   date: string
-  /** 正数为增加额度，负数为使用/扣减 */
-  days: number
-  reason: string
-  source: LedgerSource
-  /** 由系统自动生成 */
-  auto?: boolean
+  note?: string
 }
 
 /** 单日状态：上班 / 放假（未设置时按周一至周六上班、周日休息） */
@@ -128,8 +115,6 @@ export interface AppData {
     orgName: string
     /** 轮转起始周（周一）：值班组交替与组长轮值都以它为相位零点 */
     startDate: string
-    /** 每人每月休息目标天数 */
-    restQuotaDays: number
     /** 每日最少在岗人数（不含 512 柜台、机动岗与边境证） */
     minDailyHeadcount: number
     /** 第一个周六值班组：A / B，之后隔周交替 */
@@ -150,12 +135,17 @@ export interface AppData {
    * 含「休」「假」→ 放假；否则 → 上班（周末/法定假日即为值班）。
    */
   dayLabels: Record<string, string>
-  /** 逐日岗位安排覆盖：日期 -> 岗位id -> 位次槽位（人员id 或 null 表示空缺） */
-  dayPlans: Record<string, Record<string, (string | null)[]>>
+  /**
+   * 逐日岗位安排覆盖：日期 -> 行键 -> 该行的人（人员 id 数组）。
+   *
+   * 行键 = 行定义里的 `key`（如 `post_2#0` = 受理岗第 1 位次），
+   * 每行是一个独立的「袋子」，行内人数不限 —— 编制只作提示，不限制加人或减人。
+   */
+  dayPlans: Record<string, Record<string, string[]>>
   /** 逐日值班组长（大厅）：日期 -> 人员id；缺省时按组长池轮值 */
   dayLeaders: Record<string, string>
+  /** 休息登记：每次休息一条，type 只是显示标记 */
   leaves: LeaveRecord[]
-  ledger: LedgerEntry[]
   /** 已归档的周（周一日期）：归档 = 本周最终版另存 xlsx，不锁数据 */
   archivedWeeks: string[]
 }

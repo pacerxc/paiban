@@ -10,7 +10,8 @@
 import type { AppData, Person, Post } from '../types'
 import type { DayPlan } from './scheduler'
 import { parseISO, weekdayLabel } from './date'
-import { capacityOf, leaveOf, planDay } from './scheduler'
+import { capacityOf, planDay } from './scheduler'
+import { buildTableRows } from './rowOrder'
 
 /** 违规级别：error = 排班本身有错；warn = 当天还能排下去，但需要留意 */
 export type RuleLevel = 'error' | 'warn'
@@ -106,28 +107,11 @@ interface Context {
   reported: boolean
 }
 
-/** 休假期间不排班 */
-function checkLeave(ctx: Context): void {
-  const { date, plan, label, people, posts, add } = ctx
-  for (const [personId, leaveType] of plan.leaveTypeByPerson) {
-    const postId = plan.byPerson.get(personId)
-    if (!postId) continue
-    const name = personNameOf(people, personId)
-    const leave = leaveOf(ctx.data, personId, date)
-    const span = leave ? `（${leave.start} ~ ${leave.end}）` : ''
-    add({
-      level: 'error',
-      date,
-      personId,
-      postId,
-      title: `${label} · ${name} → ${postNameOf(posts, postId)}（当天${leaveType}）`,
-      rule: '休假期间不排班。',
-      fix: `${name}当天${leaveType}${span}，应从当天排班里撤下，或换人顶上。`,
-    })
-  }
-}
-
-/** 逐人核对：停用、固定岗、512 柜台、个人岗位限制 */
+/**
+ * 逐人检查：停用、固定岗、512 柜台、个人岗位限制。
+ *
+ * 「休假期间不排班」不再是规则 —— 把休假中的人拖进岗位即转在岗。
+ */
 function checkPeople(ctx: Context): void {
   const { date, plan, label, people, posts, add } = ctx
   for (const [personId, postId] of plan.byPerson) {
@@ -228,30 +212,30 @@ function checkPeople(ctx: Context): void {
 }
 
 /**
- * 手工覆盖的原始槽位检查。
+ * 手工覆盖的原始行内容检查。
  *
- * planDay 会把休假中、已停用的人从覆盖里过滤掉，但班表上显示的就是这份覆盖，
- * 所以这里直接看原始数据，把「休假期间仍被排班」「停用人员仍被排班」
- * 「一人一天两个岗」如实报出来，而不是被 plan 的过滤掩盖掉。
+ * v7 的覆盖是「日期 -> 行键 -> 该行的人（行内人数不限）」。
+ * 这里直接看原始数据，把「停用人员仍被排班」「一人一天两个岗」如实报出来，
+ * 而不是被 plan 的过滤掩盖掉。
  */
 function checkOverrideSlots(ctx: Context): void {
-  const { date, label, people, posts, data, add } = ctx
+  const { date, label, people, data, add } = ctx
   const override = data.dayPlans[date]
   if (!override) return
 
+  const rowLabel = rowLabelMap(data)
   const seen = new Map<string, string[]>()
-  for (const [postId, slots] of Object.entries(override)) {
-    if (!posts.has(postId)) continue
-    for (const personId of slots) {
+  for (const [rowKey, personIds] of Object.entries(override)) {
+    if (!Array.isArray(personIds)) continue
+    const postLabel = rowLabel.get(rowKey) ?? rowKey
+    for (const personId of personIds) {
       if (!personId) continue
       const list = seen.get(personId) ?? []
-      list.push(postId)
+      list.push(postLabel)
       seen.set(personId, list)
 
       const person = people.get(personId)
       const name = person?.name ?? personId
-      const postLabel = postNameOf(posts, postId)
-      const title = `${label} · ${name} → ${postLabel}`
 
       // 停用人员不参与排班
       if (!person || !person.active) {
@@ -259,44 +243,34 @@ function checkOverrideSlots(ctx: Context): void {
           level: 'error',
           date,
           personId,
-          postId,
-          title,
+          title: `${label} · ${name} → ${postLabel}`,
           rule: '停用人员不参与排班。',
           fix: `在「设置」页把${name}恢复为在职，或把她从当天排班中移除。`,
-        })
-      }
-
-      // 休假期间不排班
-      const leave = leaveOf(data, personId, date)
-      if (leave) {
-        add({
-          level: 'error',
-          date,
-          personId,
-          postId,
-          title: `${title}（当天${leave.type}）`,
-          rule: '休假期间不排班。',
-          fix: `${name}当天${leave.type}，应从当天排班里撤下，或换人顶上。`,
         })
       }
     }
   }
 
   // 一人一天只上一个岗位
-  for (const [personId, postIds] of seen) {
-    if (postIds.length <= 1) continue
+  for (const [personId, labels] of seen) {
+    if (labels.length <= 1) continue
     const name = personNameOf(people, personId)
-    const names = postIds.map((id) => postNameOf(posts, id)).join('、')
     add({
       level: 'error',
       date,
       personId,
-      postId: postIds[0],
-      title: `${label} · ${name} 同时出现在 ${names}`,
+      title: `${label} · ${name} 同时出现在 ${labels.join('、')}`,
       rule: '一人一天只上一个岗位。',
       fix: `${name}一天只能上一个岗位，从多余的岗位上撤下来。`,
     })
   }
+}
+
+/** 行键 -> 行标签（101（受理）这类） */
+function rowLabelMap(data: AppData): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const row of buildTableRows(data.posts)) map.set(row.key, row.label)
+  return map
 }
 
 /* ------------------------------------------------------------------ *
@@ -329,7 +303,11 @@ function checkDuplicatePost(ctx: Context): void {
   }
 }
 
-/** 岗位人数不能超编 */
+/**
+ * 岗位人数超编：降为提醒，不拦截。
+ *
+ * 编制只作提示 —— 表格里可以往任何一行加人，人数超过编制只提醒一句。
+ */
 function checkOverCapacity(ctx: Context): void {
   const { date, plan, label, posts, add } = ctx
   for (const [postId, personIds] of plan.byPost) {
@@ -337,12 +315,12 @@ function checkOverCapacity(ctx: Context): void {
     if (personIds.length <= slots) continue
     const name = postNameOf(posts, postId)
     add({
-      level: 'error',
+      level: 'warn',
       date,
       postId,
       title: `${label} · ${name} ${personIds.length} 人（编制 ${slots} 人）`,
       rule: '岗位人数不能超编。',
-      fix: `「${name}」编制 ${slots} 人，多出来的人换到机动岗或其他空位。`,
+      fix: `「${name}」编制 ${slots} 人，超编只作提醒；确需多留人可直接安排。`,
     })
   }
 }
@@ -483,7 +461,6 @@ export function checkRules(data: AppData, dates: string[]): RuleViolation[] {
       reported: false,
     }
 
-    checkLeave(ctx)
     checkPeople(ctx)
     checkOverrideSlots(ctx)
     checkDuplicatePost(ctx)

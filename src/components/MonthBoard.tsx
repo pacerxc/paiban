@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { AppData, Person } from '../types'
 import { planRange } from '../lib/scheduler'
-import { buildLedger, restBreakdown } from '../lib/leave'
+import { restBreakdown } from '../lib/leave'
 import { currentMonth, monthDates, parseISO, shiftMonth, weekdayLabel } from '../lib/date'
 
 interface Props {
@@ -35,7 +35,6 @@ function CalendarIcon() {
 export default function MonthBoard({ data, month, onMonthChange }: Props) {
   const dates = useMemo(() => monthDates(month), [month])
   const plans = useMemo(() => planRange(data, dates), [data, dates])
-  const ledgerRows = useMemo(() => buildLedger(data, dates), [data, dates])
   const people = useMemo(() => [...data.people].sort((a, b) => a.order - b.order), [data.people])
 
   const postName = useMemo(() => {
@@ -44,23 +43,12 @@ export default function MonthBoard({ data, month, onMonthChange }: Props) {
     return map
   }, [data.posts])
 
-  /** 本月台账余额（值班 +1 与登记扣减合并） */
-  const balanceByPerson = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const row of ledgerRows) {
-      map.set(row.personId, (map.get(row.personId) ?? 0) + row.days)
-    }
-    return map
-  }, [ledgerRows])
-
-  const quota = data.settings.restQuotaDays
-
   const summaries = useMemo(
     () =>
       people.map((person) => {
-        // 月休 = 周日公休 + 表内不在岗登记（含年假）；三项相加即为休息天数
+        // 休息天数 = 周日公休 + 上班没排上岗位 + 登记休息（调休 / 调半 / 休假）
         const breakdown = restBreakdown(data, person.id, dates)
-        const rest = breakdown.sunday + breakdown.offDuty + breakdown.leave
+        const rest = breakdown.sunday + breakdown.idle + breakdown.rest
         return { person, rest, breakdown }
       }),
     [people, data, dates],
@@ -72,10 +60,11 @@ export default function MonthBoard({ data, month, onMonthChange }: Props) {
     if (!plan.working) return { text: '放假', cls: 'off', title: `${date} 放假` }
     if (plan.onLeavePersonIds.includes(person.id)) {
       const type = plan.leaveTypeByPerson.get(person.id) ?? '休假'
-      return { text: '假', cls: 'leave', title: `${date} ${type}` }
+      const text = type === '调半' ? '半' : type === '调休' ? '休' : '假'
+      return { text, cls: 'leave', title: `${date} ${type}` }
     }
     const postId = plan.byPerson.get(person.id)
-    if (!postId) return { text: '休', cls: 'off', title: `${date} 轮空` }
+    if (!postId) return { text: '休', cls: 'off', title: `${date} 没排上岗位` }
     const name = postName.get(postId) ?? '在岗'
     return { text: name, cls: 'work', title: `${date} ${name}` }
   }
@@ -142,9 +131,6 @@ export default function MonthBoard({ data, month, onMonthChange }: Props) {
             <tbody>
               {summaries.map(({ person, rest, breakdown }) => {
                 const isCounter = person.pool === 'counter'
-                const diff = rest - quota
-                const low = !isCounter && diff < 0
-                const balance = balanceByPerson.get(person.id) ?? 0
                 return (
                   <tr key={person.id}>
                     <td className="name">
@@ -170,21 +156,10 @@ export default function MonthBoard({ data, month, onMonthChange }: Props) {
                       )
                     })}
                     <td
-                      className={`sum${low ? ' low' : ''}`}
-                      title={`周日公休 ${breakdown.sunday} 天 · 未排 ${breakdown.offDuty} 天 · 休假 ${breakdown.leave} 天`}
+                      className="sum"
+                      title={`周日公休 ${breakdown.sunday} 天 · 未排 ${breakdown.idle} 天 · 休息 ${breakdown.rest} 天`}
                     >
-                      {isCounter ? (
-                        <div>{rest} 天</div>
-                      ) : (
-                        <div>
-                          已休 {rest} / {quota}
-                        </div>
-                      )}
-                      {balance < 0 ? (
-                        <span className="chip err" style={{ marginLeft: 4 }}>
-                          欠休 {-balance} 天
-                        </span>
-                      ) : null}
+                      <div>{rest} 天</div>
                     </td>
                   </tr>
                 )

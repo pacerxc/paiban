@@ -1,6 +1,6 @@
 import type { AppData } from '../types'
 import { addDays, parseISO } from './date'
-import { planRange } from './scheduler'
+import { planRange, restRowOf } from './scheduler'
 import { buildTableRows } from './rowOrder'
 
 /**
@@ -14,11 +14,13 @@ import { buildTableRows } from './rowOrder'
 interface Chip {
   name: string
   star?: boolean
+  /** 休息行的状态标签（调休 / 调半 / 休假 / 休） */
+  tag?: string
 }
 
 interface Row {
   label: string
-  kind: 'post' | 'chip-tx' | 'chip-lv'
+  kind: 'post' | 'chip-rest'
   multi?: boolean
   cells: Chip[][]
 }
@@ -98,46 +100,27 @@ function buildRows(data: AppData, weekStart: string, v: Variant) {
     cells: dates.map((date) => {
       const plan = plans.get(date)
       if (!plan || !plan.working) return []
-      const raw = (plan.byPost && plan.byPost.get(spec.post.id)) || []
-      // 机动岗（107）人名倒序：与周表 slotsOf 一致
-      const list = spec.post.flexMode === 'leftover' ? raw.slice().reverse() : raw
-      // 当天休假的人不出现在岗位上（与周表渲染层过滤一致，避免幽灵名）
-      const onLeave = plan.onLeavePersonIds || []
-      const picked = spec.slot != null ? (list[spec.slot] ? [list[spec.slot]] : []) : list
-      return picked
-        .filter((id) => !onLeave.includes(id))
-        .map((id) => ({
-          name: nameOf(id),
-          star: plan.leaderId === id || plan.counterLeaderId === id,
-        }))
+      // 行级模型：直接读这一行的人（机动岗的倒序已在底层做，这里不再翻转）
+      const ids = plan.byRow.get(spec.key) ?? []
+      return ids.map((id) => ({
+        name: nameOf(id),
+        star: plan.leaderId === id || plan.counterLeaderId === id,
+      }))
     }),
   }))
 
   const rows: Row[] = [...postRows]
 
-  const adjust: Chip[][] = []
-  const annual: Chip[][] = []
-  for (const date of dates) {
+  // 休息行：只有一行，三种状态混排，每个人带上自己的标签
+  const rest: Chip[][] = dates.map((date) => {
     const plan = plans.get(date)
-    const tx: Chip[] = []
-    const lv: Chip[] = []
-    if (plan && plan.working) {
-      const seen = new Set<string>()
-      for (const id of plan.onLeavePersonIds || []) {
-        const type = plan.leaveTypeByPerson?.get(id) || ''
-        const isAdjust = type === '调休' || type === '调休半天' || type === '补休'
-        ;(isAdjust ? tx : lv).push({ name: nameOf(id) })
-        seen.add(id)
-      }
-      if (plan.type === 'weekday') {
-        for (const id of plan.resting || []) if (!seen.has(id)) tx.push({ name: nameOf(id) })
-      }
-    }
-    adjust.push(tx)
-    annual.push(lv)
-  }
-  rows.push({ label: '调休', kind: 'chip-tx', cells: adjust })
-  rows.push({ label: '年假', kind: 'chip-lv', cells: annual })
+    if (!plan || !plan.working) return []
+    return restRowOf(data, plan).map((entry) => ({
+      name: nameOf(entry.id),
+      tag: entry.tag,
+    }))
+  })
+  rows.push({ label: '休息', kind: 'chip-rest', cells: rest })
 
   // 表头副标题：优先用自定义状态文字（如「元旦」），否则按上班 / 放假
   const subs = dates.map((date, i) => {
@@ -247,19 +230,30 @@ export function exportWeekImage(data: AppData, weekStart: string): void {
     for (let i = 0; i < 7; i++) {
       const cellX = X0 + LABEL_W + WEEK_W * i
       const chips = row.cells[i] || []
-      if (row.kind === 'chip-tx' || row.kind === 'chip-lv') {
+      if (row.kind === 'chip-rest') {
         let cx = cellX + 6
         const cy = y + (h - 18) / 2
         for (const chip of chips) {
+          // 姓名 + 小字状态标签，一眼能看出每个人是哪种休息
           ctx.font = SANS(500, v.fontChip)
-          const w = ctx.measureText(chip.name).width + 12
+          const nameW = ctx.measureText(chip.name).width
+          const tag = chip.tag ?? ''
+          ctx.font = SANS(400, v.fontChip - 2)
+          const tagW = tag ? ctx.measureText(tag).width : 0
+          const w = nameW + (tag ? tagW + 4 : 0) + 12
           if (cx + w > cellX + WEEK_W - 4) break
           ctx.strokeStyle = INK
           ctx.lineWidth = 1
           ctx.strokeRect(cx + 0.5, cy + 0.5, w - 1, 17)
+          ctx.textAlign = 'left'
           ctx.fillStyle = INK
-          ctx.textAlign = 'center'
-          ctx.fillText(chip.name, cx + w / 2, cy + 9)
+          ctx.font = SANS(500, v.fontChip)
+          ctx.fillText(chip.name, cx + 6, cy + 9)
+          if (tag) {
+            ctx.fillStyle = SUB
+            ctx.font = SANS(400, v.fontChip - 2)
+            ctx.fillText(tag, cx + 6 + nameW + 4, cy + 9)
+          }
           cx += w + 4
         }
       } else if (!chips.length) {

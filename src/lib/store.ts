@@ -2,7 +2,6 @@ import type {
   AppData,
   DayState,
   LeaveRecord,
-  LedgerEntry,
   Person,
   Post,
   RingState,
@@ -11,10 +10,18 @@ import type {
 } from '../types'
 import { EARLIEST_WEEK, startOfWeek, toISO } from './date'
 import { planDay, capacityOf } from './scheduler'
+import { buildTableRows } from './rowOrder'
 
-const STORAGE_KEY = 'paiban.data.v6'
+const STORAGE_KEY = 'paiban.data.v7'
 /** 历史版本 key，读取时按顺序尝试迁移 */
-const LEGACY_KEYS = ['paiban.data.v5', 'paiban.data.v4', 'paiban.data.v3', 'paiban.data.v2', 'paiban.data.v1']
+const LEGACY_KEYS = [
+  'paiban.data.v6',
+  'paiban.data.v5',
+  'paiban.data.v4',
+  'paiban.data.v3',
+  'paiban.data.v2',
+  'paiban.data.v1',
+]
 
 export const POST_COLORS = [
   '#0e7c66',
@@ -233,18 +240,24 @@ const V6_FIXED_POST_IDS = new Set(['post_5'])
  * 真实班表 2026-11-30 那一周登记的年假（台账里的「调休」行）。
  *
  * 名字对得上就补进休假登记，对不上说明是别的班组，不动。
+ *
+ * v7 起休息登记是单日的 —— 一条记录 = 一天，所以这里按天列出。
  */
 const SEED_LEAVE_PLAN: Array<{
   name: string
   type: LeaveRecord['type']
-  start: string
-  end: string
+  date: string
 }> = [
-  { name: '陈静静', type: '年假', start: '2026-11-30', end: '2026-12-04' },
-  { name: '唐小雨', type: '年假', start: '2026-11-30', end: '2026-12-01' },
-  { name: '查云', type: '年假', start: '2026-12-02', end: '2026-12-02' },
-  { name: '艾丽娜', type: '年假', start: '2026-12-03', end: '2026-12-03' },
-  { name: '顾彬彬', type: '年假', start: '2026-12-04', end: '2026-12-04' },
+  { name: '陈静静', type: '休假', date: '2026-11-30' },
+  { name: '陈静静', type: '休假', date: '2026-12-01' },
+  { name: '陈静静', type: '休假', date: '2026-12-02' },
+  { name: '陈静静', type: '休假', date: '2026-12-03' },
+  { name: '陈静静', type: '休假', date: '2026-12-04' },
+  { name: '唐小雨', type: '休假', date: '2026-11-30' },
+  { name: '唐小雨', type: '休假', date: '2026-12-01' },
+  { name: '查云', type: '休假', date: '2026-12-02' },
+  { name: '艾丽娜', type: '休假', date: '2026-12-03' },
+  { name: '顾彬彬', type: '休假', date: '2026-12-04' },
 ]
 
 const SEED_PEOPLE: SeedPerson[] = [
@@ -318,16 +331,14 @@ export function seedData(): AppData {  const posts: Post[] = SEED_POSTS.map((p, 
     id: `seed_lv_${i + 1}`,
     personId: idOf(plan.name),
     type: plan.type,
-    start: plan.start,
-    end: plan.end,
+    date: plan.date,
   })).filter((l) => !!l.personId)
 
   return {
-    version: 6,
+    version: 7,
     settings: {
       orgName: '综合班组',
       startDate: SEED_START_DATE,
-      restQuotaDays: 8,
       minDailyHeadcount: 8,
       firstTeam: 'B',
     },
@@ -340,7 +351,6 @@ export function seedData(): AppData {  const posts: Post[] = SEED_POSTS.map((p, 
     dayPlans: {},
     dayLeaders: {},
     leaves,
-    ledger: [],
     archivedWeeks: [],
   }
 }
@@ -357,7 +367,6 @@ export function blankData(current: AppData): AppData {
     dayPlans: {},
     dayLeaders: {},
     leaves: [],
-    ledger: [],
     archivedWeeks: [],
   }
 }
@@ -461,10 +470,11 @@ function normalizeTeams(source: Raw, fallback: Team[]): Team[] {
   }))
 }
 
-export function normalize(input: Raw): AppData {
-  const seed = seedData()
-  const source = input && typeof input === 'object' ? input : {}
+/** 除 dayPlans 与 leaves 之外的公共字段 */
+type ParsedBase = Omit<AppData, 'version' | 'dayPlans' | 'leaves'>
 
+/** 解析公共字段（各版本形状一致的部分） */
+function parseBase(source: Raw, seed: AppData): ParsedBase {
   const people = normalizePeople(source, seed.people)
   const posts = normalizePosts(source, seed.posts)
   const teams = normalizeTeams(source, seed.teams)
@@ -473,44 +483,6 @@ export function normalize(input: Raw): AppData {
   if (source.days && typeof source.days === 'object') {
     for (const [date, state] of Object.entries(source.days as Record<string, unknown>)) {
       if (state === 'work' || state === 'off') days[date] = state
-    }
-  }
-
-  const dayPlans: Record<string, Record<string, (string | null)[]>> = {}
-  if (source.dayPlans && typeof source.dayPlans === 'object') {
-    // 手工覆盖的语义是「替换当天全部安排」，所以一份完整的覆盖必然包含全部岗位。
-    // v5 的岗位表里没有「边境证」，这类旧覆盖补一个空位即可继续用；
-    // 缺了核心岗位的残缺覆盖会让整天有岗位空着，直接丢弃、让当天回到自动排班。
-    const requiredPostIds = posts.map((p) => p.id)
-    for (const [date, plan] of Object.entries(source.dayPlans as Record<string, unknown>)) {
-      if (!plan || typeof plan !== 'object') continue
-      const entry: Record<string, (string | null)[]> = {}
-      for (const [postId, slots] of Object.entries(plan as Record<string, unknown>)) {
-        if (Array.isArray(slots)) {
-          entry[postId] = slots.map((id) => (id === null || id === undefined ? null : String(id)))
-        }
-      }
-      // 旧「机动」岗（post_7）的人并入 107 机动（post_9）
-      if (entry.post_7) {
-        entry.post_9 = [...(entry.post_9 ?? []), ...entry.post_7]
-        delete entry.post_7
-      }
-      // 完整性按「当前岗位表」判定，不写死岗位清单：
-      // 用户在设置页删掉某个岗位后，那天的手工覆盖里自然没有这个键，
-      // 但其余岗位的安排仍是有效的，不该整条丢弃。
-      // 残缺覆盖（缺当前仍在的岗位）会让整天有岗位空着，直接丢弃、回到自动排班。
-      const complete = requiredPostIds.every((id) => id in entry)
-      if (!complete) continue
-      for (const id of requiredPostIds) if (!(id in entry)) entry[id] = []
-      // 旧覆盖的位次数可能超过新编制（周六编制改成了 8 个位次均摊），
-      // 截断到该岗允许的上限，剩下的空位由规则校验提示补人。
-      // limit <= 0 表示该岗人数不限（如 512 柜台），跳过截断。
-      for (const post of posts) {
-        const limit = Math.max(post.capacity, post.saturdayCapacity)
-        if (limit > 0 && entry[post.id].length > limit)
-          entry[post.id] = entry[post.id].slice(0, limit)
-      }
-      dayPlans[date] = entry
     }
   }
 
@@ -528,51 +500,15 @@ export function normalize(input: Raw): AppData {
     }
   }
 
-  const leaves: LeaveRecord[] = Array.isArray(source.leaves)
-    ? source.leaves
-        .filter((l: Raw) => l && l.personId && l.start && l.end)
-        .map((l: Raw) => ({
-          id: String(l.id ?? uid('leave')),
-          personId: String(l.personId),
-          type: (l.type ?? '其他') as LeaveRecord['type'],
-          start: String(l.start),
-          end: String(l.end),
-          note: l.note ? String(l.note) : undefined,
-          ledgerId: l.ledgerId ? String(l.ledgerId) : undefined,
-          // 跨天休假按天拆台账：旧数据只有 ledgerId，补成单元素数组
-          ledgerIds: Array.isArray(l.ledgerIds)
-            ? l.ledgerIds.map(String)
-            : l.ledgerId
-              ? [String(l.ledgerId)]
-              : undefined,
-        }))
-    : []
-
-  const ledger: LedgerEntry[] = Array.isArray(source.ledger)
-    ? source.ledger
-        .filter((e: Raw) => e && e.personId)
-        .map((e: Raw) => ({
-          id: String(e.id ?? uid('ledger')),
-          personId: String(e.personId),
-          date: String(e.date ?? toISO(new Date())),
-          days: Number(e.days) || 0,
-          reason: String(e.reason ?? ''),
-          source: (e.source === 'duty' || e.source === 'leave' ? e.source : 'manual') as LedgerEntry['source'],
-          auto: e.auto === true,
-        }))
-    : []
-
   // 平日轮转环：保留用户手工调整的环成员与机动池顺序，
   // 剔除不存在的人、补齐空着的环位、把没进环的人放进机动池尾部
   const ring = normalizeRing(source.ring, people)
 
   return {
-    version: 6,
     settings: {
       orgName: String(source.settings?.orgName ?? seed.settings.orgName),
       startDate: String(source.settings?.startDate ?? seed.settings.startDate),
-      // 用 ?? 而不是 ||：0 是合法值（0 天额度 / 0 人最少在岗），|| 会把它吞回默认值
-      restQuotaDays: Number(source.settings?.restQuotaDays ?? seed.settings.restQuotaDays),
+      // 用 ?? 而不是 ||：0 是合法值（0 人最少在岗），|| 会把它吞回默认值
       minDailyHeadcount: Number(source.settings?.minDailyHeadcount ?? seed.settings.minDailyHeadcount),
       firstTeam: source.settings?.firstTeam === 'B' ? 'B' : 'A',
       archiveDir: source.settings?.archiveDir ? String(source.settings.archiveDir) : undefined,
@@ -583,14 +519,79 @@ export function normalize(input: Raw): AppData {
     ring,
     days,
     dayLabels,
-    dayPlans,
     dayLeaders,
-    leaves,
-    ledger,
     archivedWeeks: Array.isArray(source.archivedWeeks)
       ? source.archivedWeeks.map(String)
       : [],
   }
+}
+
+/** v7 的手工覆盖：日期 -> 行键 -> 该行的人（行内人数不限） */
+function parseRowPlans(source: Raw): Record<string, Record<string, string[]>> {
+  const dayPlans: Record<string, Record<string, string[]>> = {}
+  if (source.dayPlans && typeof source.dayPlans === 'object') {
+    for (const [date, plan] of Object.entries(source.dayPlans as Record<string, unknown>)) {
+      if (!plan || typeof plan !== 'object') continue
+      const entry: Record<string, string[]> = {}
+      for (const [rowKey, people] of Object.entries(plan as Record<string, unknown>)) {
+        if (Array.isArray(people)) {
+          // 同一个人在一行里只能出现一次
+          entry[rowKey] = Array.from(
+            new Set(people.filter((id): id is string => typeof id === 'string' && !!id).map(String)),
+          )
+        }
+      }
+      dayPlans[date] = entry
+    }
+  }
+  return dayPlans
+}
+
+/** v7 的休息登记：单日、类型只有三种 */
+function parseRowLeaves(source: Raw): LeaveRecord[] {
+  if (!Array.isArray(source.leaves)) return []
+  return source.leaves
+    .filter((l: Raw) => l && l.personId && (l.date || l.start))
+    .map((l: Raw) => ({
+      id: String(l.id ?? uid('leave')),
+      personId: String(l.personId),
+      type: normalizeLeaveType(l.type),
+      // v7 单日：date 即休息当天；旧数据 start = end，多天取 start
+      date: String(l.date ?? l.start),
+      note: l.note ? String(l.note) : undefined,
+    }))
+}
+
+export function normalize(input: Raw): AppData {
+  const seed = seedData()
+  const source = input && typeof input === 'object' ? input : {}
+  const version = Number(source.version ?? 1)
+  const base = parseBase(source, seed)
+
+  // v6 及更早：手工覆盖与休假登记的形状都不一样，先按旧形状解析再转换
+  if (version < 7) {
+    return migrateV6toV7(source, base)
+  }
+
+  return {
+    version: 7,
+    ...base,
+    dayPlans: parseRowPlans(source),
+    leaves: parseRowLeaves(source),
+  }
+}
+
+/**
+ * 休息类型归一：v7 只有调休 / 调半 / 休假三种。
+ *
+ * 旧类型映射：调休半天 → 调半；补休 → 调休（补休就是调休）；
+ * 年假 / 病假 / 事假 / 其他 → 休假（不再细分）。
+ */
+export function normalizeLeaveType(raw: unknown): LeaveRecord['type'] {
+  const t = String(raw ?? '')
+  if (t === '调半' || t === '调休半天') return '调半'
+  if (t === '调休' || t === '补休') return '调休'
+  return '休假'
 }
 
 /* ------------------------------------------------------------------ *
@@ -745,7 +746,7 @@ function migrateV2toV3(input: Raw): Raw {
  *
  * v3 的「校对扫描」位次并入新「校对」岗；新「扫描」岗留空，由轮转补位。
  */
-function migrateV3toV4(input: Raw): AppData {
+function migrateV3toV4(input: Raw): Raw {
   const source = input && typeof input === 'object' ? input : {}
   const seed = seedData()
 
@@ -809,7 +810,7 @@ function migrateV3toV4(input: Raw): AppData {
       .filter((x): x is string => !!x),
   }))
 
-  const base: AppData = {
+  const base: Raw = {
     version: 6,
     settings: {
       orgName: String(source.settings?.orgName ?? '综合班组'),
@@ -855,14 +856,98 @@ function migrateV3toV4(input: Raw): AppData {
  * 沿用 normalize 补齐新字段，再把周六值班组的起点改成 B ——
  * 真实班表 2026-11-21 / 11-28 / 12-05 / 12-12 的值班组依次是 A / B / A / B，
  * v5 的 A 起点整整差一周。
+ *
+ * normalize 内部会把 v6 的旧形状转成 v7（行级袋子 + 三态休息），所以这里返回的已是 v7。
  */
 function migrateV5toV6(input: Raw): AppData {
   const next = normalize(input)
   return {
     ...next,
-    version: 6,
+    version: 7,
     settings: { ...next.settings, firstTeam: 'B' },
     ring: normalizeRing(input.ring, next.people),
+  }
+}
+
+/**
+ * v6 → v7：行级袋子 + 三态休息类型 + 拆台账。
+ *
+ * v6 的手工覆盖是「日期 -> 岗位 id -> 位次槽位数组」，102 与 103 共用同一条数组，
+ * 装不下「一行一袋、每行常驻＋位」。这里把每条岗位数组按位次拆到对应的行键上：
+ * - 拆成多位的岗位（slotHints 有多个）→ 每个位次一行，各自拿走数组里对应位置的人
+ * - 整岗一行（107 机动 / 512 柜台）→ 整条数组搬过去
+ *
+ * 休息登记：类型归一到三种（调休 / 调半 / 休假），跨天的按天拆成单日。
+ * 台账（ledger）与月度额度整套丢弃 —— 新模型没有额度概念。
+ */
+function migrateV6toV7(source: Raw, base: ParsedBase): AppData {
+  const rows = buildTableRows(base.posts)
+
+  // 行键 -> 岗位 id / 位次下标
+  const rowOf = new Map<string, { postId: string; slot: number | null }>()
+  for (const row of rows) rowOf.set(row.key, { postId: row.post.id, slot: row.slot })
+
+  const rawPlans = (source.dayPlans ?? {}) as Record<string, Record<string, unknown>>
+  const dayPlans: Record<string, Record<string, string[]>> = {}
+
+  for (const [date, plan] of Object.entries(rawPlans)) {
+    if (!plan || typeof plan !== 'object') continue
+    const legacy: Record<string, (string | null)[]> = {}
+    for (const [postId, slots] of Object.entries(plan as Record<string, unknown>)) {
+      if (Array.isArray(slots)) {
+        legacy[postId] = slots.map((id) => (id === null || id === undefined ? null : String(id)))
+      }
+    }
+    // 旧「机动」岗（post_7）的人并入 107 机动（post_9）
+    if (legacy.post_7) {
+      legacy.post_9 = [...(legacy.post_9 ?? []), ...legacy.post_7]
+      delete legacy.post_7
+    }
+
+    const entry: Record<string, string[]> = {}
+    for (const [rowKey, ref] of rowOf) {
+      const slots = legacy[ref.postId]
+      if (!slots) continue
+      if (ref.slot === null) {
+        entry[rowKey] = slots.filter((id): id is string => !!id)
+      } else {
+        const id = slots[ref.slot]
+        if (id) entry[rowKey] = [id]
+      }
+    }
+    if (Object.keys(entry).length > 0) dayPlans[date] = entry
+  }
+
+  // 休息登记：跨天拆单日
+  const rawLeaves = Array.isArray(source.leaves) ? (source.leaves as Raw[]) : []
+  const leaves: LeaveRecord[] = []
+  for (const l of rawLeaves) {
+    if (!l || !l.personId) continue
+    const type = normalizeLeaveType(l.type)
+    const start = String(l.start ?? l.date ?? '')
+    const end = String(l.end ?? l.date ?? start)
+    if (!start) continue
+    if (start === end) {
+      leaves.push({ id: String(l.id ?? uid('leave')), personId: String(l.personId), type, date: start })
+      continue
+    }
+    // 跨天：按天拆，每一天一条单日记录
+    let cur = start
+    let guard = 0
+    while (cur <= end && guard < 400) {
+      leaves.push({ id: uid('leave'), personId: String(l.personId), type, date: cur })
+      const d = new Date(cur)
+      d.setDate(d.getDate() + 1)
+      cur = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      guard += 1
+    }
+  }
+
+  return {
+    version: 7,
+    ...base,
+    dayPlans,
+    leaves,
   }
 }
 
@@ -903,16 +988,13 @@ function applyV6ModelDefaults(data: AppData): AppData {
   SEED_LEAVE_PLAN.forEach((plan, i) => {
     const person = people.find((p) => p.name === plan.name)
     if (!person) return
-    const exists = leaves.some(
-      (l) => l.personId === person.id && !(l.end < plan.start || l.start > plan.end),
-    )
+    const exists = leaves.some((l) => l.personId === person.id && l.date === plan.date)
     if (exists) return
     leaves.push({
       id: `seed_lv_${i + 1}`,
       personId: person.id,
       type: plan.type,
-      start: plan.start,
-      end: plan.end,
+      date: plan.date,
     })
   })
 
@@ -929,11 +1011,12 @@ function applyV6ModelDefaults(data: AppData): AppData {
   }
 }
 
-/** 尝试把任意历史版本数据迁移到 v6 */
+/** 尝试把任意历史版本数据迁移到 v7 */
 export function migrate(raw: Raw): AppData {
   const source = raw && typeof raw === 'object' ? raw : {}
   const version = Number(source.version ?? 1)
-  if (version >= 6) return normalize(source)
+  if (version >= 7) return normalize(source)
+  if (version === 6) return applyV6ModelDefaults(normalize(source))
   const migrated =
     version === 5 || version === 4
       ? migrateV5toV6(source)
@@ -942,7 +1025,7 @@ export function migrate(raw: Raw): AppData {
         : version === 2
           ? migrateV3toV4(migrateV2toV3(source))
           : migrateV3toV4(migrateV2toV3(migrateV1toV2(source)))
-  return applyV6ModelDefaults(migrated)
+  return applyV6ModelDefaults(normalize(migrated))
 }
 
 /**
@@ -964,10 +1047,7 @@ export function purgeBeforeStart(data: AppData): AppData {
     dayLabels: pick(data.dayLabels),
     dayPlans: pick(data.dayPlans),
     dayLeaders: pick(data.dayLeaders),
-    leaves: (data.leaves || [])
-      .filter((l) => l && !(l.end < limit))
-      .map((l) => (l.start < limit ? { ...l, start: limit } : l)),
-    ledger: (data.ledger || []).filter((e) => e && !(e.date < limit)),
+    leaves: (data.leaves || []).filter((l) => l && l.date >= limit),
   }
 }
 

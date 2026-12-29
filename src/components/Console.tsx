@@ -1,14 +1,16 @@
 import { useMemo, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction, DragEvent } from 'react'
-import type { AppData, LeaveRecord, Post } from '../types'
+import type { AppData, LeaveRecord, LeaveType } from '../types'
 import { addDays, parseISO, weekdayLabel } from '../lib/date'
-import { checkPersonPost, planRange } from '../lib/scheduler'
-import type { DayPlan } from '../lib/scheduler'
+import { checkPersonPost, planRange, restRowOf } from '../lib/scheduler'
+import type { DayPlan, RestRowEntry } from '../lib/scheduler'
 import { checkRules } from '../lib/rules'
 import { uid } from '../lib/store'
 import { exportWeekImage } from '../lib/weekImage'
 import { requestEditPermission } from '../lib/pastEdit'
 import { buildTableRows } from '../lib/rowOrder'
+import { applyMove, moveTo, setRest } from '../lib/rowEdit'
+import type { DayEditState, RestTag } from '../lib/rowEdit'
 
 interface Props {
   data: AppData
@@ -20,26 +22,21 @@ interface Props {
   archived: boolean
 }
 
-/** 槽位数组：人员 id 或 null（空位次） */
-type Slots = (string | null)[]
-type DaySlots = Record<string, Slots>
-
+/** 拖拽来源：岗位行里的某个人，或休息行里的某个人 */
 type DragSource =
-  | { type: 'cell'; date: string; postId: string; slot: number }
-  | { type: 'rest'; date: string }
+  | { type: 'cell'; date: string; rowKey: string; index: number }
+  | { type: 'rest'; date: string; index: number }
 
 interface DragState {
   personId: string
   source: DragSource
 }
 
-/** 表格行：多人岗位按真实 Excel 拆成一行一个位次 */
-interface RowDef {
-  post: Post
-  /** null = 整岗一行（机动 / 512）；数字 = 该岗的第几个位次 */
-  slot: number | null
+/** 「＋」选人面板 */
+interface Picker {
+  date: string
+  rowKey: string
   label: string
-  counter: boolean
 }
 
 const ICON = {
@@ -49,8 +46,8 @@ const ICON = {
   undo: 'M3 7v6h6M3.5 13a9 9 0 1 0 2.1-6.4L3 9',
 }
 
-/** 周表休息行标签能切换的类型：调休 → 调休半天 → 休假 */
-const CYCLE_LEAVE_TYPES: LeaveRecord['type'][] = ['调休', '补休', '调休半天', '年假']
+/** 休息标签的循环顺序：调休 → 调半 → 休假 → 调休 */
+const CYCLE_LEAVE_TYPES: LeaveType[] = ['调休', '调半', '休假']
 
 function Icon({ d, size = 13 }: { d: string; size?: number }) {
   return (
@@ -74,7 +71,12 @@ function shortDate(date: string): string {
   return `${d.getMonth() + 1}.${d.getDate()}`
 }
 
-/** Excel 里的固定行序：101、102/103、104/105、106、填表、107、拍照、512（基准见 lib/rowOrder） */
+/** 标签的配色类别 */
+function tagClass(tag: string): string {
+  if (tag === '调休' || tag === '调半') return 't-adjust'
+  if (tag === '休假') return 't-leave'
+  return 't-off'
+}
 
 export default function Console({ data, weekStart, setData, notify, onArchive, archived }: Props) {
   const dates = useMemo(
@@ -92,50 +94,101 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
   /** 正在编辑状态文字的日期 */
   const [editingDate, setEditingDate] = useState<string | null>(null)
   const [draftLabel, setDraftLabel] = useState('')
+  /** 「＋」选人面板 */
+  const [picker, setPicker] = useState<Picker | null>(null)
 
   const activeCount = data.people.filter((p) => p.active).length
 
   /** 行序 = 真实 Excel 第一列：101 → 102/103 → 104/105 → 106 → 填表 → 107 → 拍照 → 512 */
-  const rows = useMemo<RowDef[]>(
-    () => buildTableRows(data.posts).map((r) => ({ post: r.post, slot: r.slot, label: r.label, counter: r.counter })),
-    [data.posts],
-  )
+  const rows = useMemo(() => buildTableRows(data.posts), [data.posts])
 
-  /* ------------------------------------------------------------ 槽位 */
+  /* ------------------------------------------------- 当天的行与休息行 */
 
-  function slotsOf(date: string, postId: string, plan: DayPlan): Slots {
-    const post = postById.get(postId)
-    if (!post) return []
-    const override = data.dayPlans[date]
-    const isLeftover = post.flexMode === 'leftover'
-    const cap = isLeftover
-      ? (override?.[postId]?.length ?? Math.max((plan.byPost.get(postId) ?? []).length + 1, 1))
-      : plan.slotCount.get(postId) ?? 0
-    const base: Slots = override
-      ? (override[postId] ?? []).slice(0, cap)
-      : (plan.byPost.get(postId) ?? []).slice(0, cap)
-    // 手工覆盖里若还留着当天已休假的人，渲染时过滤掉 ——
-    // 否则他既显示在岗位上、又在休息行出现一次（幽灵名），
-    // 表头「在岗 N」也会与可见姓名对不上。
-    const onLeave = plan.onLeavePersonIds
-    const arr: Slots = base.map((x) => (x && onLeave.includes(x) ? null : x))
-    while (arr.length < cap) arr.push(null)
-    // 机动岗（107）：与上一版一致 —— 人名按倒序显示，末尾留一个「＋」位
-    if (isLeftover) {
-      const names = arr.filter((x): x is string => !!x).reverse()
-      const pads = arr.filter((x) => !x)
-      return [...names, ...pads]
+  /** 某天生效的行袋子（自动排班或手工覆盖的结果） */
+  function rowsOf(date: string, cache?: Map<string, Map<string, string[]>>): Map<string, string[]> {
+    if (cache) {
+      const hit = cache.get(date)
+      if (hit) return hit
     }
-    return arr
+    const plan = plans.get(date)!
+    const map = new Map<string, string[]>()
+    for (const row of rows) map.set(row.key, [...(plan.byRow.get(row.key) ?? [])])
+    if (cache) cache.set(date, map)
+    return map
   }
 
-  function materialize(date: string): DaySlots {
+  /** 某天休息行的人（顺序与显示一致） */
+  function restEntriesOf(date: string): RestRowEntry[] {
     const plan = plans.get(date)
-    const out: DaySlots = {}
-    for (const post of data.posts) {
-      out[post.id] = slotsOf(date, post.id, plan!)
+    if (!plan) return []
+    return restRowOf(data, plan)
+  }
+
+  function restIdsOf(date: string): string[] {
+    return restEntriesOf(date).map((e) => e.id)
+  }
+
+  function restEntryOf(date: string, personId: string): RestRowEntry | undefined {
+    return restEntriesOf(date).find((e) => e.id === personId)
+  }
+
+  /* ------------------------------------------------------- 变更辅助 */
+
+  /**
+   * 某天的可改状态（行袋子 + 休息登记）。
+   *
+   * 拖拽逻辑在 lib/rowEdit.ts 里，是纯函数、可单测；
+   * 这里只负责把界面上的数据喂给它、再把结果写回。
+   */
+  function dayState(date: string): DayEditState {
+    const plan = plans.get(date)!
+    const rowMap = new Map<string, string[]>()
+    for (const row of rows) rowMap.set(row.key, [...(plan.byRow.get(row.key) ?? [])])
+    const rest = new Map<string, LeaveType>()
+    for (const l of data.leaves) if (l.date === date) rest.set(l.personId, l.type)
+    const flex = rows.find((r) => r.post.flexMode === 'leftover')
+    return {
+      rows: rowMap,
+      rest,
+      working: plan.working,
+      // 机动岗只存在于工作日
+      flexRowKey: plan.type === 'weekday' && flex ? flex.key : null,
     }
-    return out
+  }
+
+  /** 写回：行袋子变了的日期进 dayPlans；休息登记按当天的状态重写 */
+  function commit(days: Map<string, DayEditState>) {
+    const dayPlans = { ...data.dayPlans }
+    const leaves = data.leaves.map((l) => ({ ...l }))
+    for (const [date, st] of days) {
+      const plan = plans.get(date)
+      if (!plan) continue
+
+      // 行袋子
+      const out: Record<string, string[]> = {}
+      let changed = false
+      for (const row of rows) {
+        const list = st.rows.get(row.key) ?? []
+        if (list.length > 0) out[row.key] = [...list]
+        const before = plan.byRow.get(row.key) ?? []
+        if (before.length !== list.length || before.some((x, i) => x !== list[i])) changed = true
+      }
+      if (changed) dayPlans[date] = out
+
+      // 休息登记：类型没变的沿用原记录 id，变了就换一条新的
+      const keep = new Map<string, LeaveRecord>()
+      for (const l of data.leaves) {
+        if (l.date === date) keep.set(`${l.personId}|${l.type}`, l)
+      }
+      for (let i = leaves.length - 1; i >= 0; i--) {
+        if (leaves[i].date === date) leaves.splice(i, 1)
+      }
+      for (const [personId, type] of st.rest) {
+        const old = keep.get(`${personId}|${type}`)
+        leaves.push(old ? { ...old } : { id: uid('leave'), personId, type, date })
+      }
+    }
+    setData({ ...data, dayPlans, leaves })
   }
 
   /* ---------------------------------------------------------- 拖拽 */
@@ -163,7 +216,9 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
     if (!target || !dragRef.current) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'move'
-    const key = `${target.getAttribute('data-drop')}:${target.getAttribute('data-date')}:${target.getAttribute('data-post') ?? ''}`
+    const key = `${target.getAttribute('data-drop')}:${target.getAttribute('data-date')}:${
+      target.getAttribute('data-rowkey') ?? ''
+    }`
     if (key !== overKey) setOverKey(key)
   }
 
@@ -178,332 +233,190 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
     const kind = target.getAttribute('data-drop')
     if (!date) return
 
+    const chip = (event.target as HTMLElement).closest('.pc') as HTMLElement | null
+
     if (kind === 'rest') {
-      markRest(date, drag.personId)
+      const index = chip?.hasAttribute('data-restidx')
+        ? Number(chip.getAttribute('data-restidx'))
+        : null
+      dropToRest(date, index, drag)
       return
     }
-    const postId = target.getAttribute('data-post') ?? ''
-    const chip = (event.target as HTMLElement).closest('.pc[data-slot]') as HTMLElement | null
-    const slot = chip ? Number(chip.getAttribute('data-slot')) : null
-    dropToCell(date, postId, slot, drag)
+
+    const rowKey = target.getAttribute('data-rowkey') ?? ''
+    if (!rowKey) return
+    const index = chip?.getAttribute('data-rowkey') === rowKey ? Number(chip.getAttribute('data-idx')) : null
+    dropToRow(date, rowKey, index, drag)
   }
 
-  function placeInto(
-    day: DaySlots,
-    date: string,
-    postId: string,
-    slot: number | null,
-    personId: string,
-  ): string | null {
-    const arr = day[postId]
-    if (!arr) return null
-
-    for (const post of data.posts) {
-      const a = day[post.id]
-      const i = a.indexOf(personId)
-      if (i >= 0) a[i] = null
-    }
-
-    let target = slot
-    let displaced: string | null = null
-    if (target == null || target < 0 || target >= arr.length) {
-      const empty = arr.findIndex((x) => x === null)
-      if (empty >= 0) {
-        target = empty
-      } else {
-        const first = arr.findIndex((x) => x !== null)
-        if (first < 0) {
-          arr[0] = personId
-          return null
-        }
-        displaced = arr[first]
-        target = first
-      }
-    } else if (arr[target] !== null && arr[target] !== personId) {
-      displaced = arr[target]
-    }
-
-    arr[target] = personId
-    return displaced
-  }
-
-  /** 软校验：排班规则冲突时只提示、不拦截 */
+  /** 软校验：规则冲突只提示、不拦截 */
   function softCheck(date: string, personId: string, postId: string): string | null {
     const check = checkPersonPost(data, personId, postId, date)
     if (check.ok) return null
     return `${check.text}　${check.rule}`
   }
 
-  /** 撤销某人当天的单日休假（拖回岗位 = 上班），返回新的 leaves / ledger */
-  function cancelDayLeave(personId: string, date: string): { leaves: LeaveRecord[]; ledger: AppData['ledger'] } {
-    const removed = data.leaves.filter(
-      (l) => l.personId === personId && l.start === date && l.end === date,
-    )
-    const removedLedgerIds = new Set(removed.map((l) => l.ledgerId).filter(Boolean))
-    return {
-      leaves: data.leaves.filter((l) => !removed.includes(l)),
-      ledger: data.ledger.filter((e) => !removedLedgerIds.has(e.id)),
-    }
-  }
-
-  function dropToCell(date: string, postId: string, slot: number | null, drag: DragState) {
-    const source = drag.source
-    if (
-      source.type === 'cell' &&
-      source.date === date &&
-      source.postId === postId &&
-      source.slot === slot
-    ) {
-      return
-    }
-
+  /**
+   * 拖进岗位行。
+   *
+   * - 拖到姓名上 = 两人对调（X 去 Y 的位子，Y 去 X 的位子）
+   * - 拖到空处 = 移动（X 过去，原位空出来显示「＋」）
+   * - 休假中的人拖进来 = 转在岗（当天那条休息登记当场删掉）
+   */
+  function dropToRow(
+    date: string,
+    rowKey: string,
+    index: number | null,
+    drag: DragState,
+  ) {
     const targetPlan = plans.get(date)
-    if (targetPlan && !targetPlan.working) {
+    if (!targetPlan || !targetPlan.working) {
       notify('err', `${shortDate(date)} 放假`, '先在表头把这一天改成「上班」')
       return
     }
 
-    // 从休息行拖回 = 上班：撤销当天的单日休假（多天休假仍需先在统计页取消）
-    let leaves = data.leaves
-    let ledger = data.ledger
-    if (source.type === 'rest') {
-      const multiDay = data.leaves.some(
-        (l) => l.personId === drag.personId && l.start <= date && l.end >= date && l.start !== l.end,
-      )
-      if (multiDay) {
-        notify('err', `${personById.get(drag.personId)?.name ?? ''} 当天在多天休假中`, '先在「统计」页取消该休假')
-        return
+    const X = drag.personId
+    const src = drag.source
+    const srcDate = src.date
+    const srcIsCell = src.type === 'cell'
+
+    const days = new Map<string, DayEditState>()
+    const stateOf = (d: string): DayEditState => {
+      let s = days.get(d)
+      if (!s) {
+        s = dayState(d)
+        days.set(d, s)
       }
-      const next = cancelDayLeave(drag.personId, date)
-      leaves = next.leaves
-      ledger = next.ledger
-    } else if (targetPlan && targetPlan.onLeavePersonIds.includes(drag.personId)) {
-      const type = targetPlan.leaveTypeByPerson.get(drag.personId)
-      notify('err', `${personById.get(drag.personId)?.name ?? ''} 当天${type ?? '休假'}`, '休假期间不排班')
+      return s
+    }
+
+    const targetList = stateOf(date).rows.get(rowKey) ?? []
+    const Y = index != null ? (targetList[index] ?? null) : null
+    if (Y === X) return
+
+    const srcTag: RestTag = srcIsCell ? '调休' : (restEntryOf(srcDate, X)?.tag ?? '休')
+
+    applyMove(days, {
+      personId: X,
+      from: srcIsCell
+        ? { at: 'row', date: srcDate, rowKey: src.rowKey, index: src.index }
+        : { at: 'rest', date: srcDate, tag: srcTag },
+      to: { at: 'row', date, rowKey, index: Y ? index : null },
+      targetPersonId: Y,
+    })
+
+    commit(days)
+    notifyResult(X, Y, rowKey, date, srcIsCell ? src.rowKey : null)
+  }
+
+  /**
+   * 拖进休息行 = 当天调休（默认态）。
+   *
+   * 拖到休息行里某个具体的人身上 = 两人对调：
+   * X 接手对方的状态，Y 去 X 的原位。
+   */
+  function dropToRest(date: string, index: number | null, drag: DragState) {
+    const targetPlan = plans.get(date)
+    if (!targetPlan || !targetPlan.working) {
+      notify('err', `${shortDate(date)} 放假`, '先在表头把这一天改成「上班」')
       return
     }
 
-    const warnings: string[] = []
-    const own = softCheck(date, drag.personId, postId)
-    if (own) warnings.push(own)
+    const X = drag.personId
+    const src = drag.source
+    const srcDate = src.date
+    const srcIsCell = src.type === 'cell'
 
-    const dayPlans = { ...data.dayPlans }
-    const day = materialize(date)
-    const displaced = placeInto(day, date, postId, slot, drag.personId)
-
-    if (displaced && displaced !== drag.personId) {
-      if (source.type === 'cell') {
-        const other = softCheck(date, displaced, source.postId)
-        if (other) warnings.push(other)
-        const srcDay = source.date === date ? day : materialize(source.date)
-        if (source.date !== date) {
-          for (const post of data.posts) {
-            const a = srcDay[post.id]
-            const i = a.indexOf(drag.personId)
-            if (i >= 0) a[i] = null
-          }
-        }
-        const srcArr = srcDay[source.postId]
-        if (srcArr) {
-          const empty = srcArr.findIndex((x) => x === null)
-          const at =
-            source.slot >= 0 && source.slot < srcArr.length && srcArr[source.slot] === null
-              ? source.slot
-              : empty >= 0
-                ? empty
-                : 0
-          srcArr[at] = displaced
-        }
-        if (source.date !== date) dayPlans[source.date] = srcDay
-        notify(
-          warnings.length > 0 ? 'err' : 'ok',
-          `${personById.get(drag.personId)?.name ?? ''} 已调岗`,
-          warnings.length > 0
-            ? `违反规则：${warnings.join('　')}`
-            : `${personById.get(displaced)?.name ?? ''} 换到「${postById.get(postId)?.name ?? ''}」的来源位次`,
-        )
-      } else {
-        // 从休息行拖进已占用的格子：原占位者被挤下来，**不能凭空消失**。
-        // 退回休息行（记一条当天调休），语义上就是「这个位子换人了，他今天休息」。
-        const ledgerId = uid('ledger')
-        leaves = [
-          ...leaves,
-          {
-            id: uid('leave'),
-            personId: displaced,
-            type: '调休',
-            start: date,
-            end: date,
-            ledgerId,
-          },
-        ]
-        ledger = [
-          ...ledger,
-          { id: ledgerId, personId: displaced, date, days: -1, reason: '调休', source: 'leave', auto: true },
-        ]
-        notify(
-          'info',
-          `${personById.get(drag.personId)?.name ?? ''} 已调岗`,
-          `${personById.get(displaced)?.name ?? ''} 退回休息行（当天调休）`,
-        )
+    const days = new Map<string, DayEditState>()
+    const stateOf = (d: string): DayEditState => {
+      let s = days.get(d)
+      if (!s) {
+        s = dayState(d)
+        days.set(d, s)
       }
-    } else {
-      notify(
-        warnings.length > 0 ? 'err' : 'ok',
-        `${personById.get(drag.personId)?.name ?? ''} 已安排到「${postById.get(postId)?.name ?? ''}」`,
-        warnings.length > 0 ? `违反规则：${warnings.join('　')}` : shortDate(date),
-      )
+      return s
     }
 
-    dayPlans[date] = day
-    setData({ ...data, dayPlans, leaves, ledger })
+    const restIds = restIdsOf(date)
+    const Y = index != null ? (restIds[index] ?? null) : null
+    if (Y === X) return
+
+    const srcTag: RestTag = srcIsCell ? '调休' : (restEntryOf(srcDate, X)?.tag ?? '休')
+    const targetTag: RestTag = Y ? (restEntryOf(date, Y)?.tag ?? '调休') : '调休'
+
+    applyMove(days, {
+      personId: X,
+      from: srcIsCell
+        ? { at: 'row', date: srcDate, rowKey: src.rowKey, index: src.index }
+        : { at: 'rest', date: srcDate, tag: srcTag },
+      to: { at: 'rest', date, tag: targetTag },
+      targetPersonId: Y,
+    })
+
+    commit(days)
+    notify(
+      'info',
+      `${personById.get(X)?.name ?? ''} ${shortDate(date)} 调休`,
+      '点标签可切换：调休 → 调半 → 休假',
+    )
+  }
+
+  /** 拖完给一句回执 */
+  function notifyResult(
+    X: string,
+    Y: string | null,
+    rowKey: string,
+    date: string,
+    srcRowKey: string | null,
+  ) {
+    const nameX = personById.get(X)?.name ?? ''
+    const nameY = Y ? (personById.get(Y)?.name ?? '') : ''
+    const post = postById.get(rowKey.split('#')[0])?.name ?? ''
+    if (Y) {
+      notify('ok', `${nameX} ↔ ${nameY} 已对调`, `${shortDate(date)} · ${post}`)
+      return
+    }
+    const where = srcRowKey ? `${postById.get(srcRowKey.split('#')[0])?.name ?? ''}` : '休息行'
+    notify('ok', `${nameX} 已安排到「${post}」`, `原在${where}，原格已空出「＋」`)
   }
 
   /* ---------------------------------------------------- 点一下 = 调休 */
 
-  /** 点一下在岗的人（或拖到休息行）= 当天调休：写一条单日休假 + 台账 −1 */
+  /** 点一下在岗的人 = 当天调休：从岗位上撤下并写一条单日登记 */
   function markRest(date: string, personId: string) {
     const plan = plans.get(date)
-    if (!plan?.working) return
-    if (plan.onLeavePersonIds.includes(personId)) return
+    if (!plan || !plan.working) return
+    const days = new Map<string, DayEditState>()
+    days.set(date, dayState(date))
+    moveTo(days, date, personId, { at: 'rest', type: '调休' })
+    commit(days)
     const name = personById.get(personId)?.name ?? ''
-    const ledgerId = uid('ledger')
-    const leave: LeaveRecord = {
-      id: uid('leave'),
-      personId,
-      type: '调休',
-      start: date,
-      end: date,
-      ledgerId,
-    }
-    // 同一天若已有手工覆盖，把这个人从各岗位槽位里剔除 ——
-    // 否则他既在岗位上、又在休息行出现（幽灵名），且引擎已把他算作休假。
-    const dayPlans = { ...data.dayPlans }
-    const override = dayPlans[date]
-    if (override) {
-      const next: Record<string, (string | null)[]> = {}
-      for (const [postId, slots] of Object.entries(override)) {
-        next[postId] = slots.map((s) => (s === personId ? null : s))
-      }
-      dayPlans[date] = next
-    }
-    setData({
-      ...data,
-      dayPlans,
-      leaves: [...data.leaves, leave],
-      ledger: [
-        ...data.ledger,
-        { id: ledgerId, personId, date, days: -1, reason: '调休', source: 'leave', auto: true },
-      ],
-    })
-    notify('info', `${name} ${shortDate(date)} 调休`, '点休息行的标签可改「休假」；拖回岗位 = 上班')
+    notify('info', `${name} ${shortDate(date)} 调休`, '点休息行的标签可改「调半 / 休假」；拖回岗位 = 上班')
   }
 
-  /**
-   * 休息行标签：调休 → 调休半天 → 休假 → 调休 三态循环。
-   *
-   * 「调休半天」只影响统计与台账（按 0.5 天扣减），当天在表里仍然是整天不在岗。
-   *
-   * 两种情况不在周表里改型（改了会静默改掉整条记录）：
-   * - 多天休假（start ≠ end）：周表只显示其中一天，改类型会整段生效
-   * - 病假 / 事假 / 其他：不在「调休 / 调休半天 / 休假」三态里
-   * 这两种都提示去「统计」页的休假登记里删除后重新登记。
-   */
+  /** 休息行标签：调休 → 调半 → 休假 → 调休 */
   function toggleLeaveType(date: string, personId: string) {
-    const plan = plans.get(date)!
-    const existing = data.leaves.find(
-      (l) => l.personId === personId && l.start <= date && l.end >= date,
-    )
+    const entry = restEntryOf(date, personId)
+    if (!entry || entry.tag === '休') return
+    const next = CYCLE_LEAVE_TYPES[(CYCLE_LEAVE_TYPES.indexOf(entry.tag) + 1) % CYCLE_LEAVE_TYPES.length]
+    const days = new Map<string, DayEditState>()
+    days.set(date, dayState(date))
+    setRest(days.get(date)!, personId, next)
+    commit(days)
     const name = personById.get(personId)?.name ?? ''
+    notify('info', `${name} ${shortDate(date)} → ${next}`, '再点一下继续切换')
+  }
 
-    if (existing && existing.start !== existing.end) {
-      notify(
-        'info',
-        `${name} ${shortDate(date)} 属于多天休假`,
-        `${existing.start} ~ ${existing.end} 整段生效，请到「统计」页的休假登记里删除后重新登记`,
-      )
-      return
-    }
+  /* ---------------------------------------------------- 「＋」加一个人 */
 
-    if (existing && !CYCLE_LEAVE_TYPES.includes(existing.type)) {
-      notify(
-        'info',
-        `${name} ${shortDate(date)} 是${existing.type}`,
-        '周表只能切换「调休 / 调休半天 / 休假」，改类型请到「统计」页的休假登记里删除后重新登记',
-      )
-      return
-    }
-
-    // 当前态：有休假记录看记录，没有记录时工作日轮休日算调休，其余算休假
-    const rawType = existing?.type
-    const current: '调休' | '调休半天' | '年假' =
-      rawType === '调休' || rawType === '补休'
-        ? '调休'
-        : rawType === '调休半天'
-          ? '调休半天'
-          : rawType
-            ? '年假'
-            : plan.restWeekdayPersonIds.includes(personId)
-              ? '调休'
-              : '年假'
-
-    const order: Array<'调休' | '调休半天' | '年假'> = ['调休', '调休半天', '年假']
-    const next = order[(order.indexOf(current) + 1) % order.length]
-
-    if (!requestEditPermission([date])) return
-
-    // 台账：调休扣 1 天，调休半天扣 0.5 天，休假不占额度
-    let ledger = data.ledger
-    if (existing) {
-      // 旧数据可能拆成多条台账（跨天休假），一起清掉
-      const ids = existing.ledgerIds?.length
-        ? existing.ledgerIds
-        : existing.ledgerId
-          ? [existing.ledgerId]
-          : []
-      if (ids.length) ledger = ledger.filter((e) => !ids.includes(e.id))
-    }
-    let ledgerId: string | undefined
-    if (next === '调休' || next === '调休半天') {
-      ledgerId = uid('ledger')
-      ledger = [
-        ...ledger,
-        {
-          id: ledgerId,
-          personId,
-          date,
-          days: next === '调休' ? -1 : -0.5,
-          reason: next,
-          source: 'leave' as const,
-          auto: true,
-        },
-      ]
-    }
-
-    const leaves = existing
-      ? data.leaves.map((l) =>
-          l.id === existing.id
-            ? { ...l, type: next, ledgerId, ledgerIds: ledgerId ? [ledgerId] : undefined }
-            : l,
-        )
-      : [
-          {
-            id: uid('leave'),
-            personId,
-            type: next,
-            start: date,
-            end: date,
-            ledgerId,
-            ledgerIds: ledgerId ? [ledgerId] : undefined,
-          } as LeaveRecord,
-        ]
-
-    setData({ ...data, leaves, ledger })
-    notify(
-      'info',
-      `${personById.get(personId)?.name ?? ''} ${shortDate(date)} → ${next}`,
-      next === '调休半天' ? '统计与台账按 0.5 天计算，当天仍整天不在岗' : '再点一下继续切换',
-    )
+  /** 往某一行再加一个人 */
+  function addToRow(date: string, rowKey: string, personId: string) {
+    const days = new Map<string, DayEditState>()
+    days.set(date, dayState(date))
+    moveTo(days, date, personId, { at: 'row', rowKey })
+    commit(days)
+    const name = personById.get(personId)?.name ?? ''
+    notify('ok', `${name} 已加入这一行`, '编制只作提示，加人不受限制')
   }
 
   /* ---------------------------------------------------- 表头状态文字编辑 */
@@ -570,42 +483,14 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
   /**
    * 清除本周的手工岗位调整（dayPlans），恢复自动排班。
    *
-   * 只清岗位安排：状态文字（元旦值班等）与休假登记是单独录的，
-   * 一并抹掉会连带毁掉用户特意设的假日设置。
+   * 只清岗位安排：状态文字（元旦值班等）与休息登记是单独录的，
+   * 一并抹掉会连带毁掉用户特意设的假日安排与休假登记。
    */
   function resetWeek() {
     const dayPlans = { ...data.dayPlans }
     for (const date of dates) delete dayPlans[date]
     setData({ ...data, dayPlans })
-    notify('info', '已清除本周手工调整', '岗位安排已恢复自动排班；状态文字与休假登记保留')
-  }
-
-  /** 休息行名单：{ id, 标签, 是否休假类 } */
-  function restList(plan: DayPlan): Array<{ id: string; tag: string; kind: 'leave' | 'rest' | 'off' }> {
-    if (!plan.working) {
-      return data.people
-        .filter((p) => p.active)
-        .map((p) => ({ id: p.id, tag: '休', kind: 'off' as const }))
-    }
-    const out: Array<{ id: string; tag: string; kind: 'leave' | 'rest' | 'off' }> = []
-    for (const id of plan.onLeavePersonIds) {
-      const type = plan.leaveTypeByPerson.get(id)
-      const isAdjust = type === '调休' || type === '调休半天' || type === '补休'
-      out.push({
-        id,
-        tag: type === '调休半天' ? '调休半天' : isAdjust ? '调休' : type || '休假',
-        kind: 'leave',
-      })
-    }
-    for (const id of plan.resting) {
-      if (plan.onLeavePersonIds.includes(id)) continue
-      if (plan.restWeekdayPersonIds.includes(id)) {
-        out.push({ id, tag: '调休', kind: 'rest' })
-      } else {
-        out.push({ id, tag: '休', kind: 'off' })
-      }
-    }
-    return out
+    notify('info', '已恢复自动排班', '本周岗位安排回到最初那版自动班；状态文字与休息登记保留')
   }
 
   /* ---------------------------------------------------------- 渲染 */
@@ -614,8 +499,14 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
   const ruleErrors = violations.filter((v) => v.level === 'error').length
   const adjustedDays = dates.filter((date) => data.dayPlans[date]).length
 
-  /** 渲染一个岗位格子里的姓名 chip */
-  function renderChip(date: string, postId: string, personId: string, slot: number, plan: DayPlan) {
+  /** 岗位行里渲染一个姓名 chip */
+  function renderPostChip(
+    date: string,
+    rowKey: string,
+    personId: string,
+    index: number,
+    plan: DayPlan,
+  ) {
     const person = personById.get(personId)
     if (!person) return null
     const isLeader = plan.leaderId === personId || plan.counterLeaderId === personId
@@ -624,18 +515,22 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
       person.teamId ? `${person.teamId}组` : '',
       person.pool === 'counter' ? '512 柜台' : '',
       '点一下 = 当天调休',
+      '拖到姓名上 = 两人对调',
     ]
       .filter(Boolean)
       .join(' · ')
     return (
       <span
-        key={`${postId}-${slot}`}
+        key={`${rowKey}-${index}`}
         className="pc"
         draggable
-        data-slot={slot}
+        data-rowkey={rowKey}
+        data-idx={index}
         title={note}
         onClick={() => markRest(date, personId)}
-        onDragStart={(e) => onDragStart(e, personId, { type: 'cell', date, postId, slot })}
+        onDragStart={(e) =>
+          onDragStart(e, personId, { type: 'cell', date, rowKey, index })
+        }
         onDragEnd={onDragEnd}
       >
         {person.name}
@@ -643,6 +538,21 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
       </span>
     )
   }
+
+  /** 「＋」选人面板的候选人 */
+  const pickerCandidates = useMemo(() => {
+    if (!picker) return []
+    const map = rowsOf(picker.date)
+    const inRow = new Set(map.get(picker.rowKey) ?? [])
+    const restIds = new Set(restIdsOf(picker.date))
+    return data.people
+      .filter((p) => p.active && !inRow.has(p.id))
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        state: restIds.has(p.id) ? '休息' : '在岗',
+      }))
+  }, [picker, data.people, data, plans, rows])
 
   return (
     <div className="console single">
@@ -671,7 +581,7 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
               type="button"
               className="btn"
               onClick={resetWeek}
-              title="清除本周的岗位手工调整（状态文字与休假登记保留）"
+              title="恢复本周的自动排班（状态文字与休息登记保留）"
             >
               <Icon d={ICON.undo} />
               重置本周
@@ -727,7 +637,7 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={`${row.post.id}-${row.slot ?? 'all'}`} className={row.counter ? 'row-counter' : undefined}>
+              <tr key={row.key} className={row.counter ? 'row-counter' : undefined}>
                 <td className={`posthd${row.counter ? ' sep' : ''}`}>
                   <div className="g">
                     <i />
@@ -739,12 +649,11 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
                   if (!plan.working) {
                     return <td key={date} className="cell col-off" />
                   }
-                  const allSlots = slotsOf(date, row.post.id, plan)
-                  // 拆位次的行：当天该位次不存在（如周六无此岗）则留空
-                  const cells: Slots = row.slot === null ? allSlots : row.slot < allSlots.length ? [allSlots[row.slot]] : []
+                  const ids = plan.byRow.get(row.key) ?? []
+                  const missing = row.capacity > 0 ? Math.max(0, row.capacity - ids.length) : 0
                   const cls = [
                     plan.type === 'duty' ? 'col-sat' : '',
-                    overKey === `cell:${date}:${row.post.id}` ? 'over' : '',
+                    overKey === `cell:${date}:${row.key}` ? 'over' : '',
                   ]
                     .filter(Boolean)
                     .join(' ')
@@ -754,27 +663,28 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
                       className={`cell ${cls}`}
                       data-drop="cell"
                       data-date={date}
-                      data-post={row.post.id}
+                      data-rowkey={row.key}
                       onDragOver={onDragOver}
                       onDragLeave={onDragLeave}
                       onDrop={onDrop}
                     >
-                      {cells.map((personId, i) => {
-                        const slot = row.slot ?? i
-                        if (!personId) {
-                          return null
+                      {ids.map((personId, i) => renderPostChip(date, row.key, personId, i, plan))}
+                      {/* 缺岗只作提示：编制是多少就显示几枚「缺」，不拦截 */}
+                      {Array.from({ length: missing }).map((_, i) => (
+                        <span key={`vac-${i}`} className="pc vac">
+                          缺
+                        </span>
+                      ))}
+                      {/* 「＋」常驻：编制只作提示，随时可以往这一行再加人 */}
+                      <span
+                        className="pc vac plus"
+                        title="往这一行再加一个人"
+                        onClick={() =>
+                          setPicker({ date, rowKey: row.key, label: row.label })
                         }
-                        return renderChip(date, row.post.id, personId, slot, plan)
-                      })}
-                      {/* 空位统一排在姓名之后：「＋」表示还能再加人，「缺」表示按编制必须补人 */}
-                      {cells
-                        .map((personId, i) => ({ personId, slot: row.slot ?? i }))
-                        .filter((item) => !item.personId)
-                        .map((item) => (
-                          <span key={`vac-${item.slot}`} className="pc vac" data-slot={item.slot}>
-                            {row.post.capacity === 0 ? '＋' : '缺'}
-                          </span>
-                        ))}
+                      >
+                        ＋
+                      </span>
                     </td>
                   )
                 })}
@@ -791,7 +701,7 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
               </td>
               {dates.map((date) => {
                 const plan = plans.get(date)!
-                const rest = restList(plan)
+                const entries = restEntriesOf(date)
                 return (
                   <td
                     key={date}
@@ -802,34 +712,33 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
                     onDragLeave={onDragLeave}
                     onDrop={onDrop}
                   >
-                    {rest.map(({ id, tag, kind }) => {
-                      const person = personById.get(id)
+                    {entries.map((entry, i) => {
+                      const person = personById.get(entry.id)
                       if (!person) return null
-                      const clickable = plan.working && kind !== 'off'
-                      // 病假 / 事假 / 其他不在周表的三态里，改型要去「统计」页 —— 标签也不给切换入口
-                      const switchable =
-                        clickable && (kind !== 'leave' || CYCLE_LEAVE_TYPES.includes(tag as LeaveRecord['type']))
+                      // 「休」不是休息状态，不给切换入口
+                      const switchable = plan.working && entry.tag !== '休'
                       return (
                         <span
-                          key={id}
-                          className={`pc rest-${kind}`}
+                          key={entry.id}
+                          className={`pc rest-${entry.kind}`}
                           draggable={plan.working}
-                          onDragStart={(e) => onDragStart(e, id, { type: 'rest', date })}
+                          data-restidx={i}
+                          onDragStart={(e) =>
+                            onDragStart(e, entry.id, { type: 'rest', date, index: i })
+                          }
                           onDragEnd={onDragEnd}
                         >
                           {person.name}
                           <sup
-                            className={`leave-tag ${tag === '调休' || tag === '调休半天' ? 't-adjust' : tag === '休假' ? 't-leave' : 't-off'}`}
+                            className={`leave-tag ${tagClass(entry.tag)}`}
                             title={
                               switchable
-                                ? `当前：${tag}，点一下切换：调休 → 调休半天 → 休假`
-                                : clickable
-                                  ? `当前：${tag}（周表只切换「调休 / 调休半天 / 休假」，改类型请到「统计」页的休假登记）`
-                                  : `当前：${tag}`
+                                ? `当前：${entry.tag}，点一下切换：调休 → 调半 → 休假`
+                                : `当前：${entry.tag}`
                             }
-                            onClick={switchable ? () => toggleLeaveType(date, id) : undefined}
+                            onClick={switchable ? () => toggleLeaveType(date, entry.id) : undefined}
                           >
-                            {tag === '调休半天' ? '调半' : tag}
+                            {entry.tag}
                           </sup>
                         </span>
                       )
@@ -877,6 +786,61 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
           本周已手工调整 {adjustedDays} 天{archived ? ' · 已归档' : ''}
         </div>
       </main>
+
+      {/* 「＋」选人面板 */}
+      {picker && (
+        <div
+          className="picker"
+          style={{
+            position: 'fixed',
+            right: 18,
+            bottom: 18,
+            zIndex: 60,
+            background: 'var(--card)',
+            border: '1px solid var(--line-2)',
+            borderRadius: 10,
+            boxShadow: '0 10px 30px rgba(0,0,0,.18)',
+            padding: 12,
+            maxWidth: 260,
+            maxHeight: 320,
+            overflow: 'auto',
+          }}
+        >
+          <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>
+            加到「{picker.label}」（{shortDate(picker.date)}）
+          </div>
+          {pickerCandidates.length === 0 ? (
+            <div style={{ fontSize: 12, color: 'var(--ink-3)' }}>没有其他人了。</div>
+          ) : (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              {pickerCandidates.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className="pc picker-item"
+                  data-person={c.id}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => {
+                    addToRow(picker.date, picker.rowKey, c.id)
+                    setPicker(null)
+                  }}
+                >
+                  {c.name}
+                  <span style={{ fontSize: 9.5, color: 'var(--ink-3)', marginLeft: 4 }}>{c.state}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            className="btn sm ghost"
+            style={{ marginTop: 10 }}
+            onClick={() => setPicker(null)}
+          >
+            取消
+          </button>
+        </div>
+      )}
     </div>
   )
 }

@@ -9,7 +9,6 @@ import { installFit, scheduleFit } from './lib/fitWeek'
 import Console from './components/Console'
 import MonthBoard from './components/MonthBoard'
 import YearStats from './components/YearStats'
-import LedgerView from './components/LedgerView'
 import SettingsView from './components/SettingsView'
 
 export type Theme = 'warm' | 'ocean' | 'dark'
@@ -177,7 +176,8 @@ export default function App() {
       {showHelp && (
         <p className="hint">
           点日期下的<b>状态按钮</b>可以直接改文字（如「元旦」「元旦休息」「元旦值班」）：含「休」「假」按放假算，含「班」按上班算，只写「元旦」这类则只改显示、当天状态不变；
-          <b>点一下在岗姓名</b>＝当天调休，点休息行的<b>标签</b>在「调休 → 调休半天 → 休假」之间切换；<b>拖动姓名</b>换岗，
+          <b>点一下在岗姓名</b>＝当天调休，点休息行的<b>标签</b>在「调休 → 调半 → 休假」之间切换；<b>拖动姓名</b>换岗，
+          拖到另一个<b>姓名</b>上＝两人对调，拖到<b>空位</b>＝移动过去、原格空出「＋」，
           从休息行<b>拖回岗位</b>＝上班。表格下方的规则校验<b>只提示不拦截</b>。
           周表右上「导出图片」生成黑白排班图，可直接发群。人员、分组、岗位、颜色在「设置」页。
           修改<b>已经过去</b>的日期需要输入密码。
@@ -203,13 +203,7 @@ export default function App() {
       {tab === 'month' && (
         <MonthBoard data={data} month={month} onMonthChange={setMonth} />
       )}
-      {tab === 'stats' && (
-        <>
-          <YearStats data={data} />
-          <div style={{ height: 14 }} />
-          <LedgerView data={data} setData={guardSetData(data, setData)} month={month} onMonthChange={setMonth} />
-        </>
-      )}
+      {tab === 'stats' && <YearStats data={data} />}
       {tab === 'settings' && (
         <SettingsView data={data} setData={setData} theme={theme} onThemeChange={setTheme} notify={notify} />
       )}
