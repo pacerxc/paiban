@@ -66,17 +66,17 @@
 
 ## 版本号
 
-抬头「纺织厂排班表」右边的 `v2.0.0` 是版本号，由 `package.json` 的 `version` 唯一决定，构建时注入界面。
+抬头「纺织厂排班表」右边的 `v7` 是**程序版本号**：一个整数，程序每出一版就 +1（修 bug、改文案、改样式同样 +1），由 `package.json` 的 `version` 唯一决定，构建时注入界面。
 
 **改动必须同时更新版本号**，不用另外提醒：
 
-| 改动性质 | 版本号 | 命令 |
-|---|---|---|
-| 破坏性（数据模型不兼容、删功能、规则口径变了） | major（1.0.0 → 2.0.0） | `npm run bump:major` |
-| 新功能、新规则 | minor（1.0.0 → 1.1.0） | `npm run bump:minor` |
-| 修复、文案、样式 | patch（1.0.0 → 1.0.1） | `npm run bump` |
+```bash
+npm run bump        # 7 → 8
+```
 
-改完跑一次 `npm run bump[:minor|:major]`，`package.json` 里的 version 会被自动改好并同时更新 `package-lock.json`。
+跑一次就改好 `package.json` 的 version，并同步 `package-lock.json`。
+
+> **程序版本号 ≠ 数据格式版本**。数据格式版本记在 `AppData.version`（现在是 7，存档键 `paiban.data.v7`），只在数据结构变了才动；抬头显示的是程序版本号。
 
 ## 本地运行
 

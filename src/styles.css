@@ -139,10 +139,11 @@ body {
 
 /* 抬头版本号：小一号、空心描边，紧跟在「纺织厂排班表」后面 */
 .brand .brand-ver {
-  font-size: 11px;
+  font-family: 'JetBrains Mono', 'Consolas', 'Courier New', monospace;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  margin-left: 1px;
+  letter-spacing: 0.06em;
+  margin-left: 2px;
   color: var(--ink-2);
   user-select: none;
   cursor: default;
