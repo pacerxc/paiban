@@ -14,6 +14,7 @@ import type { DayEditState } from './src/lib/rowEdit'
 
 let pass = 0
 let fail = 0
+const failures: string[] = []
 
 function check(name: string, ok: boolean, detail = ''): void {
   if (ok) {
@@ -21,6 +22,7 @@ function check(name: string, ok: boolean, detail = ''): void {
     console.log(`  ✓ ${name}`)
   } else {
     fail += 1
+    failures.push(`${name}${detail ? ` —— ${detail}` : ''}`)
     console.log(`  ✗ ${name}${detail ? ` —— ${detail}` : ''}`)
   }
 }
@@ -218,4 +220,8 @@ console.log('\n=== 13. 标签循环：调休 → 调半 → 休假 ===')
 }
 
 console.log(`\n通过 ${pass} 条，失败 ${fail} 条`)
-if (fail > 0) process.exit(1)
+if (fail > 0) {
+  console.log('未通过的断言：')
+  for (const f of failures) console.log(`  - ${f}`)
+  throw new Error(`${fail} 项断言未通过`)
+}

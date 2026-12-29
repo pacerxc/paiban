@@ -1,7 +1,7 @@
 {
   "name": "paiban",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +10,10 @@
     "verify": "npm run verify:rules && npm run verify:migrate && npm run verify:edit",
     "verify:rules": "esbuild verify-rules.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/verify-rules.cjs && node node_modules/.cache/verify-rules.cjs",
     "verify:migrate": "esbuild verify-migrate.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/verify-migrate.cjs && node node_modules/.cache/verify-migrate.cjs",
-    "verify:edit": "esbuild verify-edit.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/verify-edit.cjs && node node_modules/.cache/verify-edit.cjs"
+    "verify:edit": "esbuild verify-edit.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/verify-edit.cjs && node node_modules/.cache/verify-edit.cjs",
+    "bump": "node scripts/bump-version.js patch",
+    "bump:minor": "node scripts/bump-version.js minor",
+    "bump:major": "node scripts/bump-version.js major"
   },
   "dependencies": {
     "react": "^18.3.1",

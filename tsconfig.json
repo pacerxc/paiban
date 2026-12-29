@@ -14,5 +14,5 @@
     "strict": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "verify-rules.ts", "verify-migrate.ts"]
+  "include": ["src", "verify-rules.ts", "verify-migrate.ts", "verify-edit.ts"]
 }

@@ -128,7 +128,10 @@ export default function App() {
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d={ICON.chart} />
           </svg>
-          纺织厂排班表
+          <span className="brand-name">纺织厂排班表</span>
+          <span className="brand-ver" title={`排班台 v${__APP_VERSION__}`}>
+            v{__APP_VERSION__}
+          </span>
         </div>
         <div className="spacer" />
 

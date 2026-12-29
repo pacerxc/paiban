@@ -1,10 +1,18 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import legacy from '@vitejs/plugin-legacy'
 
+// 抬头版本号的唯一来源：package.json 的 version
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+
 // base 使用相对路径，方便部署到 GitHub Pages 的任意子路径
 export default defineConfig({
   base: './',
+  // 注入到前端：抬头「纺织厂排班表」后面那个空心小字
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   plugins: [
     react(),
     /**
