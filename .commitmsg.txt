@@ -1,0 +1,22 @@
+feat(周表): 去掉「值班组长」一栏，只保留星号标记
+
+用户拍板（2026-12-29）：不再单独标识值班组长，岗位行里打「★」即可。
+
+改动：
+- src/components/Console.tsx：删掉周表上方的 .leaderbar 组长条（含「N 天无在岗组长」
+  与「512 柜台组长」两处），以及只服务于它的 leaderPlans / vacantLeaders /
+  counterLeaderName 三个变量；星号标记（renderChip 的 isLeader）保持不变。
+- src/lib/excel.ts：归档 xlsx 去掉首行「值班组长」，行序改为直接以 101（复印）起头。
+- src/lib/weekImage.ts：导出图去掉首行「值班组长」；Row.kind 的 'leader' 分支一并删除。
+- src/lib/rowOrder.ts：tableRowLabels 不再补首行「值班组长」，注释里的行数基准 11 → 10。
+- verify-rules.ts：第 15 项行序基准断言 11 行 → 10 行（周表 / 归档 xlsx / 导出图三处一致）。
+- src/styles.css、src/theme-a.css：清掉 .leaderbar 的死样式与 grid 布局里对应的选择器。
+
+注意：组长本身仍在（★ 标记、rules.ts 的「值班组长空缺」提醒、scheduler 的组长轮值逻辑），
+本次只去掉表面上那一栏。
+
+验证：
+- npm run verify → 41 通过 / 0 失败（verify-rules）+ 43 通过 / 0 失败（verify-migrate），exit 0
+- npm run build → tsc && vite build 通过，✓ built in 12.09s
+- 浏览器实测（http://127.0.0.1:4199/）：周表上方组长条已消失，107 行「汪甜★」与
+  512 行「艾丽娜★」星号仍在

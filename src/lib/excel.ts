@@ -23,15 +23,6 @@ export function buildWeekWorkbook(data: AppData, weekStart: string): XLSX.WorkBo
   ]
   const rows: string[][] = [header]
 
-  rows.push([
-    '值班组长',
-    ...dates.map((date) => {
-      const plan = plans.get(date)!
-      if (!plan.working) return ''
-      return plan.leaderId ? `${nameById.get(plan.leaderId) ?? ''}★` : '空缺'
-    }),
-  ])
-
   // 行序与周表一致：与导出图共用 buildTableRows（101…106 → 填表 → 107 → 拍照 → 512），多人岗按 slotHints 拆行
   for (const def of buildTableRows(data.posts)) {
     const post = def.post

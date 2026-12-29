@@ -333,10 +333,9 @@ console.log('\n=== 14. 旧固定岗指到轮转位次时不能跟环抢人 ===')
   )
 }
 
-console.log('\n=== 15. 行序基准：11 个行标签（周表 / 归档 xlsx / 导出图三处一致） ===')
+console.log('\n=== 15. 行序基准：10 个行标签（周表 / 归档 xlsx / 导出图三处一致） ===')
 {
   const EXPECTED = [
-    '值班组长',
     '101（复印）',
     '102（受理）',
     '103（受理）',
@@ -350,8 +349,8 @@ console.log('\n=== 15. 行序基准：11 个行标签（周表 / 归档 xlsx / �
   ]
 
   const labels = tableRowLabels(data.posts)
-  check('行标签与行序 = 基准 11 行', labels.join('|') === EXPECTED.join('|'), `(${labels.join('、')})`)
-  check('行数 = 11', labels.length === 11, `(${labels.length} 行)`)
+  check('行标签与行序 = 基准 10 行', labels.join('|') === EXPECTED.join('|'), `(${labels.join('、')})`)
+  check('行数 = 10', labels.length === 10, `(${labels.length} 行)`)
 
   // 归档 xlsx：直接读表头，确认与周表同一套行定义
   const wb = buildWeekWorkbook(data, '2026-11-30')

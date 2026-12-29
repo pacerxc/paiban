@@ -707,47 +707,6 @@ body[data-theme='dark'] .pc.vac {
   color: #6f7680;
 }
 
-.leaderbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 15px;
-  background: #fbfbf9;
-  border-bottom: 1px solid var(--line-2);
-  font-size: 12.5px;
-}
-
-body[data-theme='dark'] .leaderbar {
-  background: #1e2126;
-}
-
-.leaderbar .lab {
-  color: var(--ink-3);
-  font-size: 11.5px;
-}
-
-.leaderbar .n {
-  font-weight: 600;
-}
-
-.leaderbar .st {
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.leaderbar .bad {
-  color: var(--err);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.leaderbar .rt {
-  margin-left: auto;
-  color: var(--ink-3);
-  font-size: 11.5px;
-  white-space: nowrap;
-}
-
 /* -------------------------------------------------------- 不在岗条 */
 
 .strip {

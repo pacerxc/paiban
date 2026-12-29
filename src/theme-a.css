@@ -174,7 +174,6 @@ body{
   min-width:0;
 }
 .console.single .center > .center-hd,
-.console.single .center > .leaderbar,
 .console.single .center > table.grid{
   grid-column:1 / -1;
 }
@@ -243,63 +242,6 @@ body{
   border-color:transparent;
 }
 .console.single .center-hd .rt .btn:last-child svg{display:none;}
-
-/* ---------- 组长条 ---------- */
-.console.single .leaderbar{
-  display:flex;
-  align-items:center;
-  gap:0;
-  padding:6px 0 6px;
-  background:transparent;
-  border-top:1px solid var(--line-2);
-  border-bottom:0;
-  font-size:13px;
-  color:var(--ink-3);
-  overflow:hidden;
-}
-.console.single .leaderbar .lab{
-  margin-right:8px;
-}
-.console.single .leaderbar .lab{
-  font-family:var(--font-mono);
-  font-size:11px;
-  font-weight:400;
-  letter-spacing:.16em;
-  color:var(--accent);
-  text-transform:uppercase;
-  white-space:nowrap;
-}
-.console.single .leaderbar .n{
-  font-weight:500;
-  color:var(--ink);
-}
-.console.single .leaderbar .st{
-  color:var(--accent);
-  font-size:11px;
-  font-weight:700;
-}
-.console.single .leaderbar .rt{
-  display:none;
-}
-.console.single .leaderbar .row{
-  display:inline-flex;
-  align-items:center;
-  flex-wrap:wrap;
-  gap:0 !important;
-  min-width:0;
-}
-.console.single .leaderbar .row > span{
-  display:inline-flex;
-  align-items:center;
-  margin-right:20px;
-  white-space:nowrap;
-}
-.console.single .leaderbar .row > span > span{
-  margin-right:2px;
-}
-.console.single .leaderbar .row > span > span:last-child{
-  margin-right:0;
-}
 
 /* ---------- 周表网格：全黑网格线（大狗先生 2026-12-18 调整） ---------- */
 .console.single table.grid{
@@ -1037,10 +979,6 @@ table.month td.sum.low{
 }
 
 /* ---------- 2. 周表：整体字号与行高收敛到舒适比例 ---------- */
-.console.single .leaderbar{
-  padding:5px 0;
-  font-size:13px;
-}
 .console.single table.grid thead th{
   padding:9px 10px 10px;
   font-size:12.5px;

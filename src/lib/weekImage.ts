@@ -18,7 +18,7 @@ interface Chip {
 
 interface Row {
   label: string
-  kind: 'leader' | 'post' | 'chip-tx' | 'chip-lv'
+  kind: 'post' | 'chip-tx' | 'chip-lv'
   multi?: boolean
   cells: Chip[][]
 }
@@ -91,12 +91,6 @@ function buildRows(data: AppData, weekStart: string, v: Variant) {
 
   const specs = buildTableRows(data.posts)
 
-  const leaderCells: Chip[][] = dates.map((date) => {
-    const plan = plans.get(date)
-    if (!plan || !plan.working) return []
-    return plan.leaderId ? [{ name: nameOf(plan.leaderId), star: true }] : []
-  })
-
   const postRows: Row[] = specs.map((spec) => ({
     label: spec.label,
     kind: 'post',
@@ -119,10 +113,7 @@ function buildRows(data: AppData, weekStart: string, v: Variant) {
     }),
   }))
 
-  const rows: Row[] = [
-    { label: '值班组长', kind: 'leader', cells: leaderCells },
-    ...postRows,
-  ]
+  const rows: Row[] = [...postRows]
 
   const adjust: Chip[][] = []
   const annual: Chip[][] = []

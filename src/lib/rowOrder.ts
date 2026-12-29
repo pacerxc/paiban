@@ -51,7 +51,7 @@ export interface TableRow {
 /**
  * 表格行定义：周表、归档 xlsx、导出图片三处共用的唯一来源。
  *
- * 基准（种子数据）为 11 行：值班组长、101、102、103、104、105、106、填表、107、拍照、512。
+ * 基准（种子数据）为 10 行：101、102、103、104、105、106、填表、107、拍照、512。
  */
 export function buildTableRows(posts: Post[]): TableRow[] {
   const out: TableRow[] = []
@@ -73,7 +73,7 @@ export function buildTableRows(posts: Post[]): TableRow[] {
   return out
 }
 
-/** 表格行标签（含首行「值班组长」） */
+/** 表格行标签 */
 export function tableRowLabels(posts: Post[]): string[] {
-  return ['值班组长', ...buildTableRows(posts).map((r) => r.label)]
+  return buildTableRows(posts).map((r) => r.label)
 }

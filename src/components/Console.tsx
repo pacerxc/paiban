@@ -614,10 +614,6 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
   const ruleErrors = violations.filter((v) => v.level === 'error').length
   const adjustedDays = dates.filter((date) => data.dayPlans[date]).length
 
-  const leaderPlans = dates.map((date) => plans.get(date)!)
-  const vacantLeaders = leaderPlans.filter((p) => p.working && p.leaderVacant)
-  const counterLeaderName = data.people.find((p) => p.active && p.canLead && p.leaderScope === 'counter')?.name ?? ''
-
   /** 渲染一个岗位格子里的姓名 chip */
   function renderChip(date: string, postId: string, personId: string, slot: number, plan: DayPlan) {
     const person = personById.get(personId)
@@ -681,37 +677,6 @@ export default function Console({ data, weekStart, setData, notify, onArchive, a
               重置本周
             </button>
           </div>
-        </div>
-
-        <div className="leaderbar">
-          <span className="lab">值班组长</span>
-          {leaderPlans.filter((p) => p.working).length === 0 ? (
-            <span className="rt">本周无工作日</span>
-          ) : (
-            <span className="row" style={{ gap: 10 }}>
-              {leaderPlans
-                .filter((p) => p.working)
-                .map((p) => (
-                  <span key={p.date} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                    <span style={{ color: 'var(--ink-3)' }}>{weekdayLabel(p.date)}</span>
-                    {p.leaderId ? (
-                      <>
-                        <span className="n">{personById.get(p.leaderId)?.name}</span>
-                        <span className="st">★</span>
-                      </>
-                    ) : (
-                      <span className="bad">空缺</span>
-                    )}
-                  </span>
-                ))}
-              {vacantLeaders.length > 0 && (
-                <span className="bad" title="当天没有在岗的组长，程序无法自动指派">
-                  {vacantLeaders.length} 天无在岗组长
-                </span>
-              )}
-            </span>
-          )}
-          <span className="rt">512 柜台组长 {counterLeaderName || '空缺'}</span>
         </div>
 
         <table className="grid">
