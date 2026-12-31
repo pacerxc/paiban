@@ -1,7 +1,7 @@
 {
   "name": "paiban",
   "private": true,
-  "version": "8",
+  "version": "9",
   "type": "module",
   "scripts": {
     "dev": "vite",

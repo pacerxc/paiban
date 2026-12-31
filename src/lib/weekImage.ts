@@ -134,7 +134,8 @@ function buildRows(data: AppData, weekStart: string, v: Variant) {
   return { dates, rows, subs, working, v }
 }
 
-function rowHeight(row: Row, v: Variant): number {
+function rowHeight(row: Row, v: Variant, restH: number): number {
+  if (row.kind === 'chip-rest') return restH
   return row.multi ? v.multiRowH : v.rowH
 }
 
@@ -147,8 +148,41 @@ export function exportWeekImage(data: AppData, weekStart: string): void {
   const LABEL_W = v.labelW
   const WIDTH = LABEL_W + WEEK_W * 7
 
+  /** 休息行按最长的一列折行，行高随人数自动增高 —— 休息的人再多也全部画出来 */
+  const LINE_H = v.fontChip + 6
+  const CELL_PAD = 7
+  const measure = document.createElement('canvas').getContext('2d')!
+  const widthOf = (chip: Chip): number => {
+    measure.font = SANS(600, v.fontChip)
+    const nameW = measure.measureText(chip.name).width
+    if (!chip.tag) return nameW
+    measure.font = SANS(400, v.fontChip - 2)
+    return nameW + 4 + measure.measureText(chip.tag).width
+  }
+  const restRowRef = rows.find((row) => row.kind === 'chip-rest')
+  const restLayout: Chip[][][] = (restRowRef?.cells ?? []).map((chips) => {
+    const maxW = WEEK_W - CELL_PAD * 2
+    const lines: Chip[][] = []
+    let line: Chip[] = []
+    let used = 0
+    for (const chip of chips) {
+      const w = widthOf(chip)
+      if (line.length && used + 6 + w > maxW) {
+        lines.push(line)
+        line = []
+        used = 0
+      }
+      used += (line.length ? 6 : 0) + w
+      line.push(chip)
+    }
+    if (line.length) lines.push(line)
+    return lines
+  })
+  const restLines = Math.max(1, ...restLayout.map((lines) => lines.length))
+  const restH = Math.max(v.rowH, restLines * LINE_H + 12)
+
   let body = 0
-  for (const row of rows) body += rowHeight(row, v)
+  for (const row of rows) body += rowHeight(row, v, restH)
 
   /** 表头高度按三行文字实际需要算，避免副标题被裁 */
   const hasSub = subs.some((s) => !!s)
@@ -217,7 +251,7 @@ export function exportWeekImage(data: AppData, weekStart: string): void {
   // 表体
   let y = HEAD_BOTTOM
   rows.forEach((row, rowIndex) => {
-    const h = rowHeight(row, v)
+    const h = rowHeight(row, v, restH)
     if (v.stripe && rowIndex % 2 === 1) {
       ctx.fillStyle = '#EBEBEB'
       ctx.fillRect(X0, y, WIDTH, h)
@@ -231,31 +265,27 @@ export function exportWeekImage(data: AppData, weekStart: string): void {
       const cellX = X0 + LABEL_W + WEEK_W * i
       const chips = row.cells[i] || []
       if (row.kind === 'chip-rest') {
-        let cx = cellX + 6
-        const cy = y + (h - 18) / 2
-        for (const chip of chips) {
-          // 姓名 + 小字状态标签，一眼能看出每个人是哪种休息
-          ctx.font = SANS(500, v.fontChip)
-          const nameW = ctx.measureText(chip.name).width
-          const tag = chip.tag ?? ''
-          ctx.font = SANS(400, v.fontChip - 2)
-          const tagW = tag ? ctx.measureText(tag).width : 0
-          const w = nameW + (tag ? tagW + 4 : 0) + 12
-          if (cx + w > cellX + WEEK_W - 4) break
-          ctx.strokeStyle = INK
-          ctx.lineWidth = 1
-          ctx.strokeRect(cx + 0.5, cy + 0.5, w - 1, 17)
-          ctx.textAlign = 'left'
-          ctx.fillStyle = INK
-          ctx.font = SANS(500, v.fontChip)
-          ctx.fillText(chip.name, cx + 6, cy + 9)
-          if (tag) {
-            ctx.fillStyle = SUB
-            ctx.font = SANS(400, v.fontChip - 2)
-            ctx.fillText(tag, cx + 6 + nameW + 4, cy + 9)
+        // 姓名 + 灰色小字状态标签；不画边框（黑框在习俗里代表已故，绝对不用）
+        const lines = restLayout[i] ?? []
+        const top = y + (h - lines.length * LINE_H) / 2
+        lines.forEach((line, li) => {
+          const ly = top + li * LINE_H + LINE_H / 2
+          let cx = cellX + CELL_PAD
+          for (const chip of line) {
+            ctx.textAlign = 'left'
+            ctx.fillStyle = INK
+            ctx.font = SANS(600, v.fontChip)
+            ctx.fillText(chip.name, cx, ly)
+            cx += ctx.measureText(chip.name).width
+            if (chip.tag) {
+              ctx.fillStyle = SUB
+              ctx.font = SANS(400, v.fontChip - 2)
+              ctx.fillText(chip.tag, cx + 4, ly)
+              cx += 4 + ctx.measureText(chip.tag).width
+            }
+            cx += 6
           }
-          cx += w + 4
-        }
+        })
       } else if (!chips.length) {
         // 放假的那一列不画破折号，避免整列都是横线
         if (!working[i]) continue
@@ -296,7 +326,7 @@ export function exportWeekImage(data: AppData, weekStart: string): void {
   ctx.moveTo(X0, lineY)
   ctx.lineTo(X0 + WIDTH, lineY)
   for (const row of rows) {
-    lineY += rowHeight(row, v)
+    lineY += rowHeight(row, v, restH)
     ctx.moveTo(X0, lineY)
     ctx.lineTo(X0 + WIDTH, lineY)
   }
